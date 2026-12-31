@@ -65,6 +65,13 @@ static gboolean on_x(gint fd, GIOCondition c, gpointer u) {
             XRRUpdateConfiguration(&e);   // they come in bursts; compare once it is quiet
             if (layout_timer) g_source_remove(layout_timer);
             layout_timer = g_timeout_add(1500, layout_due, NULL);
+        } else if (e.type == ConfigureNotify && !e.xconfigure.override_redirect && e.xconfigure.event == root) {
+            XConfigureEvent *w = &e.xconfigure;
+            long s[4] = { 0 };   // the invisible border with the shadow: left, right, top, bottom
+            property(w->window, "_GTK_FRAME_EXTENTS", XA_CARDINAL, s, 4);
+            fw_window(w->window, w->x + s[0], w->y + s[2], w->width - s[0] - s[1], w->height - s[2] - s[3]);
+        } else if (e.type == UnmapNotify) {
+            fw_window_gone(e.xunmap.window);
         } else if (e.type == Expose && e.xexpose.count == 0) {
             for (int i = 0; i < fw_output_count; i++)
                 if (WIN(fw_outputs[i]) == e.xexpose.window) fw_repaint(fw_outputs[i]);
@@ -159,10 +166,27 @@ static int open_x11(const char **why) {
 }
 
 static void close_x11(void) { XCloseDisplay(dpy); }
-static void show(FwOutput *o, int visible) { if (visible) XMapWindow(dpy, WIN(o)); else XUnmapWindow(dpy, WIN(o)); XFlush(dpy); }
 static void current(FwOutput *o) { glXMakeCurrent(dpy, WIN(o), ctx); }
 static void present(FwOutput *o) { glXSwapBuffers(dpy, WIN(o)); }
 static int ready(FwOutput *o) { (void)o; return 1; }
+
+static int is_desktop(Window w) {
+    long type;
+    return property(w, "_NET_WM_WINDOW_TYPE", XA_ATOM, &type, 1) && (Atom)type == atom("_NET_WM_WINDOW_TYPE_DESKTOP");
+}
+
+static void show(FwOutput *o, int visible) {
+    if (visible) XMapWindow(dpy, WIN(o)); else XUnmapWindow(dpy, WIN(o));
+    // Desktop icons in a see-through window belong above us. File managers that
+    // paint a background of their own would hide us, so stay above those.
+    long win[256];
+    unsigned long n = visible ? property(root, "_NET_CLIENT_LIST", XA_WINDOW, win, 256) : 0;
+    while (n--) {
+        XWindowAttributes wa;
+        if (is_desktop(win[n]) && XGetWindowAttributes(dpy, win[n], &wa) && wa.depth == 32) { XLowerWindow(dpy, WIN(o)); break; }
+    }
+    XFlush(dpy);
+}
 
 // Does one window hide the whole monitor (apart from panels)? ponytail: tiled
 // windows that only cover it together are not noticed.
@@ -180,7 +204,7 @@ static int covered(FwOutput *o) {
         int x1 = x + wa.width, y1 = y + wa.height;
         if (wa.width < o->w / 2 || wa.height < o->h / 2) continue;
         if (property(win[n], "_NET_FRAME_EXTENTS", XA_CARDINAL, v, 4) == 4) { x -= v[0]; x1 += v[1]; y -= v[2]; y1 += v[3]; }
-        if (property(win[n], "_NET_WM_WINDOW_TYPE", XA_ATOM, v, 1) && (Atom)v[0] == atom("_NET_WM_WINDOW_TYPE_DESKTOP")) continue;
+        if (is_desktop(win[n])) continue;
         if (property(win[n], "_NET_WM_DESKTOP", XA_CARDINAL, v, 1) && here >= 0 && v[0] != here && (v[0] & 0xffffffff) != 0xffffffff) continue;
         unsigned long states = property(win[n], "_NET_WM_STATE", XA_ATOM, v, 16);
         for (unsigned long i = 0; i < states; i++) {
@@ -206,6 +230,7 @@ static void listen_x11(int on) {
     }
     XIEventMask em = { XIAllMasterDevices, sizeof bits, bits };
     XISelectEvents(dpy, root, &em, 1);
+    XSelectInput(dpy, root, on ? SubstructureNotifyMask : NoEventMask);   // windows being moved
     XFlush(dpy);
     moved = clicked = 0;
 }
@@ -217,7 +242,7 @@ static Window wm_window(void) {
 
 // Is the cursor over bare wallpaper? Our windows are transparent to input, so
 // there the topmost window is none at all or one of the compositor's own (same
-// X client id bits as the window manager's check window).
+// X client id bits as the window manager's check window), or desktop icons.
 static int bare(int *x, int *y) {
     static Window wm;
     if (!wm) wm = wm_window();
@@ -227,7 +252,7 @@ static int bare(int *x, int *y) {
     if (!XQueryPointer(dpy, root, &r, &child, x, y, &wx, &wy, &mask)) return 0;
     if (child == None || ((child ^ wm) & ~0x1fffffUL) == 0) return 1;
     wm = wm_window();   // the desktop shell may have restarted
-    return ((child ^ wm) & ~0x1fffffUL) == 0;
+    return ((child ^ wm) & ~0x1fffffUL) == 0 || is_desktop(child);
 }
 
 static int in_workarea(int x, int y) {   // i.e. not on a panel

@@ -1,10 +1,17 @@
 fluidwall (2.1.0-1) unstable; urgency=medium
 
-  * Depth maps: near things stand still while the background flows.
+  * Depth maps: near things stand still while the background flows. One button
+    installs what they need, with a preview, a way to remove them and a switch.
+  * Pictures that are not clearly abstract only bend gently; new kind of paint
+    Glass and slider Reach. Each picture remembers its paint.
+  * Get along with desktop icon extensions.
+  * Fix a mixture of two pictures staying after a change behind a window.
+  * Windows push the paint along while they are dragged (X11 and GNOME).
   * Touchscreens with several fingers on Wayland, idle drift, slideshow, and
     paint mixes to keep and share.
   * Draw nothing on monitors that a window covers; less detail while the
     graphics card is too busy.
+  * fluidwall --doctor finds out what is wrong.
   * Do not lose mouse movement while the compositor is busy.
 
  -- ovilli <ovilli@users.noreply.github.com>  Thu, 31 Dec 2026 15:30:00 +0000

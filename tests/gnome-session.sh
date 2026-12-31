@@ -40,9 +40,29 @@ until_true 400 resting; move 5 600; sleep .5; shot t0
 js 'let i=0; const now=()=>imports.gi.GLib.get_monotonic_time(); global.vt.notify_touch_down(now(),0,300,200); global.vt.notify_touch_down(now(),1,900,200); imports.gi.GLib.timeout_add(0,16,()=>{ i++; for (const s of [0,1]) { if (i<30) global.vt.notify_touch_motion(now(),s,300+600*s,200+i*9); else global.vt.notify_touch_up(now(),s); } return i<30; }); 1' >/dev/null
 sleep 1; shot t1; for s in t0 t1; do ffmpeg -v error -y -i $s.png -vf crop=iw/2:ih:0:0 $s-l.png; ffmpeg -v error -y -i $s.png -vf crop=iw/2:ih:iw/2:0 $s-r.png; done
 ok "two fingers stir, left" '[ $(differ t0-l.png t1-l.png) -gt 50 ]'; ok "and right" '[ $(differ t0-r.png t1-r.png) -gt 50 ]'
+cat > win.py <<'E'
+import gi, sys; gi.require_version("Gtk", "4.0"); from gi.repository import Gdk, Gtk
+def go(a):
+    css = Gtk.CssProvider(); css.load_from_string("window { background: transparent }")
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 900)
+    w = Gtk.ApplicationWindow(application=a, title=sys.argv[1], default_width=300, default_height=200, decorated=sys.argv[1] == "drag")
+    w.present()
+    if sys.argv[1] != "drag": w.maximize()
+a = Gtk.Application(); a.connect("activate", go); a.run([])
+E
+win() { bg env WAYLAND_DISPLAY="$(basename "$(ls run/wayland-* | grep -v lock | head -1)")" GDK_BACKEND=wayland GSK_RENDERER=cairo /usr/bin/python3 win.py "$1" >/dev/null 2>&1; W=$LAST; }
+win drag
+D='global.get_window_actors().map(a => a.meta_window).find(w => w.title === "drag")'
+until_true 80 'is "!!($D)"'; js "($D).move_frame(true, 200, 250); 1" >/dev/null; sleep .5; until_true 400 resting; shot w0
+js "const w = $D; let i = 0; global.display.emit('grab-op-begin', w, 1); imports.gi.GLib.timeout_add(0, 16, () => { i++; w.move_frame(true, 200 + 12 * (i < 40 ? i : 0), 250); if (i < 40) return true; global.display.emit('grab-op-end', w, 1); return false; }); 1" >/dev/null
+sleep 1.2; shot w1; ok "dragged window stirs" '[ $(differ w0.png w1.png) -gt 50 ]'; kill $W; sleep .5
+win "@!0,0;BDHF"; sleep 2; move 5 600; until_true 400 resting; shot w0; stir; shot w1; ok "desktop icons on top: the mouse still stirs" '[ $(differ w0.png w1.png) -gt 50 ]'
+kill $W; sleep 1; ok "icons gone: stops following the mouse" 'is "!Main.extensionManager.lookup(\"$U\").stateObj._tracker"'
 kill $P; ok "renderer dies: started again" 'until_true 100 "[ \$(grep -c shows log) -ge 2 ]"'; sleep 2; P=$(pgrep -f "^$BIN" | head -1)
 gsettings set org.gnome.shell enabled-extensions "[]"; ok "disabled: renderer stops" 'until_true 50 "! alive"'
+"$BIN" --doctor > doc 2>&1; ok "doctor: extension is off" 'grep -q "PROBLEM  the GNOME extension is off" doc'
 gsettings set org.gnome.shell enabled-extensions "['$U']"; sleep 5; P=$(pgrep -f "^$BIN" | head -1); ok "enabled again" '[ -n "$P" ] && alive'
+"$BIN" --doctor > doc 2>&1; ok "doctor: all well" '[ $? = 0 ] && grep -q "extension is on" doc || { cat doc; false; }'
 kill -9 $SHELL_PID; ok "shell crash: renderer leaves" 'until_true 50 "! alive"'
 grep -i "$U\|fluidwall" shell.log | grep -iE 'error|warn|exception' -A4 | head -20; [ -n "${SHOTS:-}" ] && cp ./*.png "$SHOTS"/
 finish

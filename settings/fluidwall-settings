@@ -12,7 +12,7 @@ import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 CONFIG = os.path.join(GLib.get_user_config_dir(), "fluidwall", "config.ini")
 MIXES = os.path.join(os.path.dirname(CONFIG), "mixes.ini")
@@ -30,8 +30,10 @@ SLIDERS = [
     ("heal", "Memory", "How long the picture stays stirred", 1, 20, .5),
     ("gloss", "Shine", "Wet highlights, 0 saves some power", 0, 3, .1),
     ("click", "Click ripples", "", 0, 1.5, .05),
-    ("depth", "Depth", "Near parts hold still, or bright ones without a depth map", 0, 1, .05),
+    ("reach", "Reach", "How far paint may travel. 0 suits it to the picture, low keeps it recognisable", 0, 1, .01),
+    ("depth", "Bright paint is thicker", "Colours flow at different speeds", 0, 1, .05),
 ]
+PAINT = ["preset"] + [key for key, *_ in SLIDERS]
 FITS = ["auto", "zoom", "fit", "stretch", "center", "tile", "span"]
 
 
@@ -42,6 +44,33 @@ def program(name):
 
 def daemon():
     return program("fluidwall")
+
+
+def depth_ready():
+    importlib.invalidate_caches()   # they may have been installed a moment ago
+    return all(importlib.util.find_spec(m) for m in ("onnxruntime", "numpy", "PIL"))
+
+
+def depth_installer():
+    """The command that installs what fluidwall-depth needs, after the system asked for the password. None if unknown."""
+    if not shutil.which("pkexec"):
+        return None
+    if shutil.which("apt-get"):   # an unreachable extra source must not stop it, hence ; after update
+        return ["pkexec", "/bin/sh", "-c", "export DEBIAN_FRONTEND=noninteractive; apt-get -q update; exec apt-get -q -y "
+                "-o DPkg::Lock::Timeout=300 install --no-install-recommends python3-onnxruntime python3-numpy python3-pil"]
+    if shutil.which("dnf"):
+        return ["pkexec", "dnf", "-y", "install", "python3-onnxruntime", "python3-numpy", "python3-pillow"]
+    if shutil.which("pacman"):
+        return ["pkexec", "pacman", "-S", "--needed", "--noconfirm", "python-onnxruntime", "python-numpy", "python-pillow"]
+    return None
+
+
+def thumbnail(path):
+    try:
+        small = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 320, 180, True)
+        return Gdk.Texture.new_for_pixbuf(small.apply_embedded_orientation())
+    except GLib.Error:
+        return None   # none, or not readable
 
 
 def write_mix(values):
@@ -171,27 +200,66 @@ class Window(Adw.PreferencesWindow):
         scale.set_valign(Gtk.Align.CENTER)
         scale.update_property([Gtk.AccessibleProperty.LABEL], [title])
         scale.connect("value-changed", lambda s: None if self.loading
+                      else self.set_paint({key: f"{s.get_value():.{digits + 1}f}"}) if key in PAINT
                       else self.config.set(group, key, f"{s.get_value():.{digits + 1}f}"))
         row.add_suffix(scale)
         self.scales[key] = scale
         return row
 
     def show_values(self):
-        self.loading = True
+        before, self.loading = self.loading, True
         self.values = self.config.effective()
+        kind = self.config.get(self.paint_source(), "preset", "classic")
+        self.kind.set_selected(self.presets.index(kind) if kind in self.presets else 0)
+        own = self.own_paints()
+        self.remembered.set_visible(bool(own))
+        self.remembered.set_subtitle(f"{len(own)} so far. Other pictures use what you chose last")
         for key, scale in self.scales.items():
             if key in self.values:
                 scale.set_value(float(self.values[key]))
-        self.loading = False
+        self.loading = before
+
+    def own_paints(self):
+        return [g for g in self.config.file.get_groups()[0] if g.startswith("paint ")]
+
+    def paint_group(self):
+        """Where the paint of the picture on show is kept."""
+        # ponytail: a slideshow moving on while this window has the focus is noticed at the next focus
+        picture = self.values.get("showing")
+        return "paint " + GLib.uri_escape_string(picture, "/ ", True) if picture else "fluid"
+
+    def paint_source(self):
+        group = self.paint_group()
+        return group if self.config.file.has_group(group) else "fluid"
+
+    def set_paint(self, changes):
+        """For this picture, and for all that have none of their own."""
+        source = self.paint_source()
+        values = {key: self.config.get(source, key, None) for key in PAINT} | changes
+        for group in (self.paint_group(), "fluid"):
+            for key, value in values.items():
+                self.config.set(group, key, value)
+
+    def forget_paints(self, _):
+        for group in self.own_paints():
+            self.config.file.remove_group(group)
+        self.config.save()
+        self.show_values()
 
     def paint_page(self):
         page = Adw.PreferencesPage(title="Paint", icon_name="applications-graphics-symbolic")
         if self.switch.available:
             self.group(page, "").add(self.toggle("Fluid wallpaper", "Also starts at login", self.switch.get(), self.set_running))
         g = self.group(page, "Paint", "Changes show at once. Move the cursor over the bare desktop to try them.")
-        g.add(self.choice("Kind of paint", self.presets, self.config.get("fluid", "preset", "classic"), self.set_preset))
+        self.kind = self.choice("Kind of paint", self.presets, "classic", self.set_preset)
+        g.add(self.kind)
         for key, *rest in SLIDERS:
             g.add(self.slider("fluid", key, *rest))
+        self.remembered = Adw.ActionRow(title="Pictures with their own paint")
+        same = Gtk.Button(label="Same for all", valign=Gtk.Align.CENTER, tooltip_text="Forget them and use the last chosen paint everywhere")
+        same.connect("clicked", self.forget_paints)
+        self.remembered.add_suffix(same)
+        g.add(self.remembered)
         self.mixes = GLib.KeyFile()
         try:
             self.mixes.load_from_file(MIXES, GLib.KeyFileFlags.NONE)
@@ -208,7 +276,6 @@ class Window(Adw.PreferencesWindow):
         for title in self.mixes.get_groups()[0]:
             self.show_mix(title)
         self.show_values()
-        self.loading = True
         return page
 
     def keep_mix(self, entry):
@@ -262,9 +329,8 @@ class Window(Adw.PreferencesWindow):
 
     def use_mix(self, text):
         mix = read_mix(text)
-        for key, value in (mix or {}).items():
-            self.config.set("fluid", key, f"{value:.3f}")
         if mix:
+            self.set_paint({key: f"{value:.3f}" for key, value in mix.items()})
             self.config.save()
             self.show_values()
         return bool(mix)
@@ -275,10 +341,9 @@ class Window(Adw.PreferencesWindow):
             self.add_toast(Adw.Toast(title=f"That did not work: {hint}"))
 
     def set_preset(self, name):
-        for key, *_ in SLIDERS:   # a preset replaces the sliders
-            self.config.set("fluid", key, None)
+        # a preset replaces the sliders
+        self.set_paint(dict.fromkeys(PAINT) | {"preset": name})
         self.config.set("fluid", "detail", None)
-        self.config.set("fluid", "preset", name)
         self.config.save()
         self.show_values()
 
@@ -294,7 +359,11 @@ class Window(Adw.PreferencesWindow):
         g.add(self.image_row("Folder", "picture", "slideshow"))
         g.add(self.slider("picture", "interval", "Minutes per picture", "", 1, 240, 1, 0))
         g = self.group(page, "Depth", "Finds out once per picture what is near and what is far, on this computer.")
-        g.add(self.depth_row())
+        g.add(self.toggle("Use depth", "Near things stand still while the background flows. Off: all depth maps are ignored",
+                          float(self.values.get("depth-effect", 1)) > 0,
+                          lambda on: self.config.set("picture", "depth-effect", None if on else "0")))
+        for row in self.depth_rows():
+            g.add(row)
         monitors = [m.get_connector() for m in Gdk.Display.get_default().get_monitors()]
         monitors = [m for m in monitors if m]
         if len(monitors) > 1:
@@ -303,36 +372,101 @@ class Window(Adw.PreferencesWindow):
                 g.add(self.image_row(name, f"monitor {name}"))
         return page
 
-    def depth_row(self):
+    def depth_rows(self):
+        """The current picture beside its depth map, and what can be done about it."""
+        pictures = Gtk.Box(spacing=12, homogeneous=True, margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+        views = []
+        for text in ("Picture", "Depth: white is near"):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            view = Gtk.Picture(height_request=150, vexpand=False, content_fit=Gtk.ContentFit.CONTAIN, alternative_text=text)
+            box.append(view)
+            box.append(Gtk.Label(label=text, css_classes=["caption", "dim-label"]))
+            pictures.append(box)
+            views.append((box, view))
+        preview = Adw.PreferencesRow(child=pictures, activatable=False)
         row = Adw.ActionRow(title="Current picture")
-        button = Gtk.Button(label="Find depth", valign=Gtk.Align.CENTER)
-        row.add_suffix(button)
-        if any(importlib.util.find_spec(m) is None for m in ("onnxruntime", "numpy", "PIL")):
-            row.set_subtitle("Install python3-onnxruntime, python3-numpy and python3-pil first")
-            button.set_sensitive(False)
+        spinner = Gtk.Spinner()
+        find = Gtk.Button(valign=Gtk.Align.CENTER)
+        remove = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER, tooltip_text="Forget the depth map of this picture")
+        for w in (spinner, remove, find):
+            row.add_suffix(w)
+        busy = [False]
 
-        def finished(ok, message):
-            button.set_sensitive(True)
-            row.set_subtitle(GLib.markup_escape_text("Done" if ok else (message.splitlines() or ["It stopped without a reason"])[-1][:200]))
-            if ok and float(self.values.get("depth", 0)) == 0:   # otherwise nothing would be seen of it
-                self.config.set("fluid", "depth", "1.000")
-                self.config.save()
+        def show(message=""):
+            if busy[0]:
+                return
+            now = self.config.effective()
+            if now.get("showing") != self.values.get("showing"):
                 self.show_values()
+            picture, depth_map = now.get("showing", ""), now.get("depth-map", "")
+            for (box, view), path in zip(views, (picture, depth_map)):
+                view.set_paintable(thumbnail(path))
+                box.set_visible(view.get_paintable() is not None)
+            preview.set_visible(bool(picture))
+            ready = depth_ready()
+            can = ready or depth_installer() is not None
+            find.set_label("Find depth" if ready else "Install and find depth")
+            find.set_visible(not depth_map)
+            find.set_sensitive(can and bool(picture))
+            remove.set_visible(bool(depth_map))
+            spinner.set_spinning(False)
+            if not message:
+                message = ("Has a depth map" if depth_map else "Has no depth map" if ready else
+                           "The first time this installs a few system packages and asks for your password" if can else
+                           "Install onnxruntime, numpy and pillow for Python first")
+            row.set_subtitle(GLib.markup_escape_text(message))
 
-        def work():
+        def finished(error, message):
+            busy[0] = False
+            show(error or message)
+
+        def step(message, command, timeout):
+            """Returns what went wrong, or None."""
+            GLib.idle_add(row.set_subtitle, message)
             try:
-                r = subprocess.run([program("fluidwall-depth")], capture_output=True, text=True, timeout=900)
-                result = r.returncode == 0, r.stderr.strip()
+                r = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout)
             except (OSError, subprocess.TimeoutExpired) as e:
-                result = False, str(e)
-            GLib.idle_add(finished, *result)
+                return str(e)[:200]
+            if r.returncode == 0:
+                return None
+            if command[0] == "pkexec" and r.returncode in (126, 127):
+                return "Not installed: the password was not given"
+            return ((r.stderr.strip() or r.stdout.strip()).splitlines() or ["It stopped without a reason"])[-1][:200]
 
-        def start(_):
-            button.set_sensitive(False)
-            row.set_subtitle("Working. The first time this downloads 27 MB")
-            threading.Thread(target=work, daemon=True).start()
-        button.connect("clicked", start)
-        return row
+        def finding(picture):
+            error = None
+            if not depth_ready():
+                error = step("Installing, this can take a few minutes", depth_installer(), 1800)
+                if not error and not depth_ready():
+                    error = "The packages were installed, but Python cannot find them"
+            return error or step("Looking at the picture. The first time this downloads 27 MB",
+                                 [program("fluidwall-depth"), picture], 900)
+
+        def removing(picture):
+            return step("Removing", [program("fluidwall-depth"), "--remove", picture], 60)
+
+        def start(work, message):
+            # The picture on show right now, even if the desktop changes it meanwhile
+            picture = self.config.effective().get("showing", "")
+            if not picture:
+                return
+            busy[0] = True
+            find.set_sensitive(False)
+            remove.set_visible(False)
+            spinner.set_spinning(True)
+            threading.Thread(target=lambda: GLib.idle_add(finished, work(picture), message), daemon=True).start()
+
+        find.connect("clicked", lambda _: start(finding, "Done. Near things now stand still"))
+        remove.connect("clicked", lambda _: start(removing, "Removed"))
+        self.show_depth, self.depth_find, self.depth_remove, self.depth_status = show, find, remove, row
+        # The wallpaper may be changed elsewhere while this window is open.
+        self.connect("notify::is-active", lambda *_: self.is_active() and show())
+        source = Gio.SettingsSchemaSource.get_default()
+        if source and source.lookup("org.gnome.desktop.background", True):
+            self.desktop = Gio.Settings.new("org.gnome.desktop.background")
+            self.desktop.connect("changed", lambda *_: show())
+        show()
+        return preview, row
 
     def image_row(self, title, group, key="image"):
         folder = key == "slideshow"
@@ -351,7 +485,9 @@ class Window(Adw.PreferencesWindow):
                 return   # cancelled
             if path:
                 self.config.set(group, key, path)
+                self.config.save()
                 label()
+                self.show_depth()
 
         def choose(_):
             if folder:
@@ -365,7 +501,9 @@ class Window(Adw.PreferencesWindow):
 
         def clear(_):
             self.config.set(group, key, None)
+            self.config.save()
             label()
+            self.show_depth()
 
         reset = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Off" if folder else "Back to automatic")
         reset.connect("clicked", clear)
@@ -383,6 +521,10 @@ class Window(Adw.PreferencesWindow):
         g.add(self.toggle("React to music", "", self.values.get("music") == "1",
                           lambda on: self.config.set("music", "enabled", "true" if on else "false")))
         g.add(self.slider("music", "strength", "Strength", "", .1, 4, .1, 1))
+        g = self.group(page, "Windows", "Not available on KDE Plasma, Sway and similar desktops.")
+        g.add(self.toggle("Dragged windows stir the paint", "It is pushed along and closes behind them",
+                          self.values.get("windows") == "1",
+                          lambda on: self.config.set("fluid", "windows", "true" if on else "false")))
         g = self.group(page, "Idle", "Stirs the paint gently every now and then when nobody touches it. Not on battery.")
         g.add(self.slider("fluid", "drift", "Drift", "0 is off", 0, 1, .05))
         g = self.group(page, "Power", "Nothing is drawn at all while the paint is at rest, or on a monitor that a window covers.")
@@ -393,7 +535,6 @@ class Window(Adw.PreferencesWindow):
         g.add(self.slider("power", "fps-battery", "On battery", "Frames per second", 10, 144, 1, 0))
         g.add(self.slider("fluid", "detail", "Detail", "Finer swirls need more graphics power", 48, 256, 8, 0))
         self.show_values()
-        self.loading = True
         return page
 
 

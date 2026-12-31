@@ -30,7 +30,7 @@ echo unlock >&9; ok "unlocked: catches up" 'until_true 90 "grep -q b.png log"'; 
 for f in slides.xml missing.png bad.jpg; do wallpaper $f; ok "unusable wallpaper $f: steps aside" 'until_true 40 "[ \$(mapped) = 0 ]" && alive'; wallpaper a.png; until_true 40 '[ $(mapped) = 1 ]' || ok "comes back" false; done
 sleep 1.5; shot f0; ok "comes back unchanged" '[ $(differ rest.png f0.png) -le 1 ]'
 printf '[picture]\nimage=%s\nfade=0\n' "$T/b.png" > "$CONF"; sleep 1; shot k1; ok "config: other picture, live" '[ $(differ rest.png k1.png) -gt 500 ]'
-r=$(count restarting); printf '[picture]\nimage=%s\nfade=0\n[monitor screen]\nimage=%s\n' "$T/b.png" "$T/a.png" > "$CONF"; sleep 1; shot k2
+r=$(count restarting); printf '[picture]\nimage=%s\nfade=0\n[monitor %s]\nimage=%s\n' "$T/b.png" "$(sed -n 's/^fluidwall: \(.*\) shows .*/\1/p' log | tail -1)" "$T/a.png" > "$CONF"; sleep 1; shot k2
 ok "config: picture per monitor" '[ $(differ rest.png k2.png) -le 1 ] && [ $(count restarting) = $r ]'
 echo garbage > "$CONF"; sleep .6; rm "$CONF"; sleep 1; ok "config: garbage and removal" alive
 # Drift: moves by itself, but not where nobody can see it.
@@ -39,9 +39,22 @@ ok "drifts by itself" 'until_true 250 "shot d1; [ \$(differ d0.png d1.png) -gt 1
 cat > cover.py <<'E'
 import gi, sys; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk
 def go(a):
-    w = Gtk.ApplicationWindow(application=a); w.present(); getattr(w, sys.argv[1])()
+    w = Gtk.ApplicationWindow(application=a, title="cover", decorated=len(sys.argv) < 3); w.present(); getattr(w, sys.argv[1])()
 a = Gtk.Application(); a.connect("activate", go); a.run([])
 E
+rm "$CONF"; sleep 1; bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py present >/dev/null 2>&1; W=$LAST; sleep 3
+w=$(xdotool search --name "^cover$" | tail -1); xdotool mousemove 1279 719
+drag() { xdotool windowsize "$w" 300 200 windowmove "$w" 200 250; sleep .5; until_true 400 resting; shot w0; for i in $(seq 40); do xdotool windowmove "$w" $((200+i*12)) 250; sleep .016; done; xdotool windowmove "$w" 200 250; sleep .3; shot w1; }
+drag; ok "dragged window stirs" '[ $(differ w0.png w1.png) -gt 50 ]'
+printf '[fluid]\nwindows=false\n' > "$CONF"; sleep 1; drag; ok "unless switched off" '[ $(differ w0.png w1.png) -le 5 ]'; kill $W
+printf '[fluid]\ndrift=1\nheal=1\n' > "$CONF"; sleep 1
+rm "$CONF"; bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py maximize bare >/dev/null 2>&1; W=$LAST; sleep 3
+xprop -name cover -f _NET_WM_WINDOW_TYPE 32a -set _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_DESKTOP; until_true 400 resting; a=$(switches); stir
+ok "desktop icons on top: the mouse still stirs" '[ $(($(switches)-a)) -gt 60 ]'; kill $W
+sleep 1.5; xdotool mousemove 1279 719; until_true 400 resting; shot p0; bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py maximize >/dev/null 2>&1; W=$LAST; sleep 3
+wallpaper b.png; sleep 2; wallpaper a.png; sleep 2; kill $W; sleep 1; shot p1; ok "picture changed behind a window: no mixture" '[ $(differ p0.png p1.png) -le 1 ]'
+wallpaper b.png; sleep .5; wallpaper a.png; sleep .5; wallpaper b.png; sleep .5; wallpaper a.png; sleep 3; shot p2; ok "changed quickly: the last one shows" '[ $(differ p0.png p2.png) -le 1 ]'
+printf '[fluid]\ndrift=1\nheal=1\n' > "$CONF"; sleep 1
 for how in maximize fullscreen; do
     bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py $how >/dev/null 2>&1; W=$LAST; sleep 3.5
     a=$(ticks); sleep 24; ok "$how: nothing is drawn behind it" '[ $(($(ticks)-a)) -le 3 ]'; kill $W; sleep 1
@@ -51,9 +64,13 @@ ok "window gone: drifts again" 'until_true 250 "shot d1; [ \$(differ d0.png d1.p
 mkdir show; cp b.png show/x.png; cp bad.jpg show/a.jpg; n=$(count .)
 printf '[picture]\nslideshow=%s\ninterval=1\nfade=0\n' "$T/show" > "$CONF"; ok "slideshow" 'until_true 40 "tail -1 log | grep -q show/x.png"'
 rm show/x.png; cp a.png show/y.png; ok "slideshow moves on" 'until_true 640 "tail -1 log | grep -q show/y.png"'
-rm show/*; printf '[picture]\nslideshow=%s\n' "$T/show" > "$CONF"; sleep 1.5; ok "empty slideshow: own wallpaper" 'alive && tail -1 log | grep -q a.png'
+rm show/*; printf '[picture]\nslideshow=%s\n' "$T/show" > "$CONF"; ok "empty slideshow: own wallpaper" 'until_true 60 "tail -1 log | grep -q a.png" && alive'
 printf '[fluid]\ndetail=256\n[power]\nfps=240\n' > "$CONF"; sleep 1; stir; stir; stir; ok "slow graphics: less detail" 'grep -q "less detail" log && alive'
 rm "$CONF"; sleep 1
+kill -HUP $P; sleep 2; "$BIN" --doctor > doc 2>&1; ok "doctor: all well, also after starting over" '[ $? = 0 ] && grep -q "wallpaper is running" doc'
+ok "doctor: names no files" '! grep -E "$T|a\.png" doc'
+env -u FLUIDWALL_SOFTWARE "$BIN" --doctor > doc 2>&1; ok "doctor: no acceleration" 'grep -q "PROBLEM  no graphics acceleration" doc'
+echo '[broken' > "$CONF"; "$BIN" --doctor > doc 2>&1; ok "doctor: damaged settings" 'grep -q "PROBLEM  the settings file is damaged" doc'; rm "$CONF"; sleep 1
 f=$(ls /proc/$P/fd | wc -l); for _ in 1 2 3 4 5; do kill -HUP $P; sleep 1; done; ok "restarts do not leak files" '[ $(ls /proc/$P/fd | wc -l) -le $f ]'
 kill -9 $WM; sleep .5; bg mutter --x11 >/dev/null 2>&1; sleep 4; shot m0; stir; shot m1; ok "window manager crash: still flows" 'alive && [ $(differ m0.png m1.png) -gt 100 ]'
 finish

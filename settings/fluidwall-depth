@@ -107,7 +107,6 @@ def main(args):
             result = depth(session, picture)
             write(target, lambda f: result.save(f, "PNG"))
         print(f"{picture}: {'removed' if remove else 'done'}")
-    subprocess.run(["pkill", "-HUP", "-u", str(os.getuid()), "-x", "fluidwall"], check=False)   # look again
     return 0
 
 

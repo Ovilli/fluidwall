@@ -9,6 +9,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const TITLE = /^fluidwall:(\d+)$/;
+// Desktop icon extensions (DING and its relatives) cover the desktop with a see-through window.
+const ICONS = /^@!-?\d+,-?\d+;\w*B/;
+const isOurs = w => TITLE.test(w.title ?? '');
+const isIcons = w => !isOurs(w) && (w.window_type === Meta.WindowType.DESKTOP || ICONS.test(w.title ?? ''));
 const encoder = new TextEncoder();
 
 export default class FluidWallpaper extends Extension {
@@ -18,12 +22,16 @@ export default class FluidWallpaper extends Extension {
         this._fingers = new Set();
         this._failures = 0;
         global.display.connectObject('window-created', (_d, w) => this._adopt(w), this);
+        global.display.connectObject('grab-op-begin', (_d, w) => this._drag(w), 'grab-op-end', () => this._drag(null),
+            'restacked', () => this._restacked(), this);
         global.stage.connectObject('captured-event', (_s, e) => this._event(e), this);
         Main.layoutManager.connectObject('monitors-changed', () => this._later(1000), this);
         this._later(500);
     }
 
     disable() {
+        this._drag(null);
+        this._watchPointer(false);
         global.display.disconnectObject(this);
         global.stage.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
@@ -139,6 +147,62 @@ export default class FluidWallpaper extends Extension {
             this._send('l\n');
         this._over = over;
         return Clutter.EVENT_PROPAGATE;
+    }
+
+    // Reports where a window is while it is being moved; null when it is let go.
+    _drag(window) {
+        if (this._dragged) {
+            this._dragged.disconnectObject(this);
+            this._send(`x ${this._dragged.get_stable_sequence()}\n`);
+        }
+        this._dragged = window;
+        if (!window)
+            return;
+        const report = () => {
+            const r = window.get_frame_rect();
+            this._send(`w ${window.get_stable_sequence()} ${r.x} ${r.y} ${r.width} ${r.height}\n`);
+        };
+        window.connectObject('position-changed', report, 'unmanaging', () => this._drag(null), this);
+        report();
+    }
+
+    // Desktop icons belong above the wallpaper, whoever came last.
+    _restacked() {
+        const desktop = global.get_window_actors().map(a => a.meta_window).filter(w => isOurs(w) || isIcons(w));
+        const lowest = desktop.findIndex(w => isIcons(w));
+        if (lowest >= 0)
+            desktop.slice(lowest).filter(isOurs).forEach(w => w.lower());
+        this._watchPointer(lowest >= 0);
+    }
+
+    // The mouse over their window is not reported to the shell, so it has to be followed.
+    _watchPointer(on) {
+        if (on === !!this._tracker)
+            return;
+        if (on) {
+            this._tracker = global.backend.get_cursor_tracker?.() ?? Meta.CursorTracker.get_for_display(global.display);
+            this._tracker.track_position?.();
+            this._tracker.connectObject('position-invalidated', () => this._overIconsWindow(), this);
+        } else {
+            this._tracker.disconnectObject(this);
+            this._tracker.untrack_position?.();
+            this._tracker = null;
+        }
+    }
+
+    _overIconsWindow() {
+        const [x, y] = global.get_pointer();
+        let actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+        while (actor && !(actor instanceof Meta.WindowActor))
+            actor = actor.get_parent();
+        const over = !!actor && isIcons(actor.meta_window) && !Main.overview.visible && !Main.modalCount;
+        const monitors = Main.layoutManager.monitors;
+        const i = monitors.findIndex(m => x >= m.x && y >= m.y && x < m.x + m.width && y < m.y + m.height);
+        if (over && i >= 0)
+            this._send(`m ${i} ${x - monitors[i].x} ${y - monitors[i].y}\n`);
+        else if (this._overIcons)
+            this._send('l\n');
+        this._overIcons = over;
     }
 
     // A finger that goes down on the bare desktop is followed until it is lifted.

@@ -9,7 +9,7 @@ Kirigami.FormLayout {
     property var parentLayout
     property string cfg_Image
     property string cfg_Preset
-    readonly property var presets: ["", "classic", "calm", "wild", "water", "honey", "ink", "lava", "battery"]
+    readonly property var presets: ["", "classic", "calm", "wild", "water", "honey", "ink", "lava", "glass", "battery"]
 
     RowLayout {
         Kirigami.FormData.label: i18n("Picture:")

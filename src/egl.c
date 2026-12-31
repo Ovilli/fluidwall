@@ -1,5 +1,11 @@
 #include "egl.h"
-#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+int fw_software(const char *renderer) {
+    return renderer && (strstr(renderer, "llvmpipe") || strstr(renderer, "softpipe")) && !getenv("FLUIDWALL_SOFTWARE");
+}
+
 EGLDisplay fw_egl_display(EGLenum platform, void *native) {
     if (!epoxy_has_egl_extension(EGL_NO_DISPLAY, "EGL_EXT_platform_base")) return EGL_NO_DISPLAY;
     EGLDisplay d = eglGetPlatformDisplayEXT(platform, native, NULL);

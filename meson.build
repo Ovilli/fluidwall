@@ -25,7 +25,7 @@ m = meson.get_compiler('c').find_library('m')
 
 exe = executable('fluidwall',
   'src/app.c', 'src/engine.c', 'src/image.c', 'src/config.c', 'src/wallpaper.c', 'src/session.c',
-  'src/music.c', 'src/x11.c', 'src/wayland.c', 'src/egl.c', 'src/selftest.c', generated,
+  'src/music.c', 'src/x11.c', 'src/wayland.c', 'src/egl.c', 'src/selftest.c', 'src/doctor.c', generated,
   c_args: args, install: true,
   dependencies: [gio, m, pulse, dependency('epoxy'), dependency('gdk-pixbuf-2.0'), dependency('x11'),
                  dependency('xi'), dependency('xrandr'), dependency('xext'), dependency('wayland-client'),

@@ -9,9 +9,20 @@ ripples when you click, and slowly becomes the picture again.
 
 *Written by an AI, see [AI disclosure](#ai-disclosure).*
 
-It draws nothing at all while nothing moves or while a window covers the
-monitor, uses less detail if the graphics card is too busy, and goes to sleep
-while the screen is locked.
+## What it does
+
+* **Suits every picture.** Abstract pictures flow freely; faces, drawings and scenes
+  only bend, so they stay recognisable. Each picture remembers the paint you chose.
+* **Nine kinds of paint,** from water to honey, lava and glass, each with sliders, and
+  your own mixes to keep and share.
+* **Depth.** Near things stand still while the background flows past them.
+* **Reacts to more than the mouse:** clicks, dragged windows, fingers and, if you like,
+  the beat of your music. It can also drift by itself.
+* **Easy on the computer.** It draws nothing while nothing moves or while a window
+  covers the monitor, uses less detail if the graphics card is too busy, and sleeps
+  while the screen is locked.
+* **Follows your desktop.** Change the wallpaper as usual, or use a slideshow or a
+  picture per monitor. Your own wallpaper setting is never touched.
 
 ## Where it works
 
@@ -24,8 +35,9 @@ while the screen is locked.
 | Hyprland, niri, labwc, other layer-shell compositors | service | untested |
 | Xfce, Cinnamon, MATE and others on X11 | service | untested; desktop icons drawn by the file manager may cover it |
 
-The automatic tests run on software rendering. On real hardware only NVIDIA has
-been tried so far; reports from Intel and AMD are welcome. It needs OpenGL 4.3
+The automatic tests run on software rendering. On real hardware NVIDIA is in daily
+use, and Intel (Iris Xe) passed the tests of the fluid, X11 and Sway; reports from
+AMD are welcome. It needs OpenGL 4.3
 and leaves your normal wallpaper alone if there is no graphics acceleration.
 
 ## Install
@@ -69,8 +81,9 @@ Open **Fluid Wallpaper** from the applications, or edit
 `~/.config/fluidwall/config.ini`. Changes show at once.
 
     [fluid]
-    preset=classic     # calm, wild, water, honey, ink, lava, battery
+    preset=classic     # calm, wild, water, honey, ink, lava, glass, battery
     brush=0.055        # any slider of the settings app overrides the preset
+    windows=true       # windows push the paint along while you drag them
     drift=0            # above 0, up to 1: stirs itself gently now and then
 
     [picture]
@@ -78,6 +91,7 @@ Open **Fluid Wallpaper** from the applications, or edit
     fit=auto           # zoom, fit, stretch, center, tile, span
     slideshow=~/Pictures/Wallpapers    # a folder, in random order
     interval=30        # minutes per picture
+    depth-effect=1     # how firmly near things stand, for pictures with a depth map; 0 is off
 
     [power]
     fps=60
@@ -92,27 +106,61 @@ Open **Fluid Wallpaper** from the applications, or edit
 
 `fluidwall --show-config` prints what is in effect.
 
-**Paint mixes:** the settings app keeps your own mixes and copies them as one line
-of text, so you can send them to somebody, who presses *Paste*.
+### Which paint for which picture
 
-**Depth:** *Find depth* on the Picture page, or `fluidwall-depth`, works out what is
-near and what is far. Near things then stand still while the background flows past
-them. It suits scenes, not abstract pictures. It runs once per picture on your own
-computer, needs `python3-onnxruntime python3-numpy python3-pil`, and downloads the
-model [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
-(27 MB, Apache-2.0) the first time.
+You need not do anything: paint flows any distance only in pictures that are clearly
+abstract and colourful, and bends gently in all others. This is careful on purpose, so
+about half of the abstract pictures are treated gently too. To decide yourself:
 
-**Touch and pen:** several fingers stir at once on Wayland. On X11 the first finger
-and pens act as the mouse. Only GNOME's part is tested, with simulated fingers.
+* **Reach** sets how far paint may travel: 0 suits it to the picture, 1 is any distance,
+  small values keep the picture recognisable.
+* **Glass** is made for drawings, photos and anything with people or lines. The picture
+  bends like liquid glass.
+* What you choose is kept for the picture on show and comes back with it. Pictures
+  without a choice of their own use your last one. *Same for all* forgets them.
 
-On KDE Plasma, drift, slideshow, music, touch, adaptive detail and the pause behind
-windows are not available; the paint, the picture and depth maps are.
+**Paint mixes:** the settings app copies a mix as one line of text. Send it to somebody,
+who presses *Paste*.
+
+### Depth
+
+*Find depth* on the Picture page, or `fluidwall-depth`, works out what is near and what
+is far. The page shows the result, can remove it, and has a switch that ignores all
+depth maps. It suits scenes, not abstract pictures.
+
+It runs once per picture, on your own computer. The first time, the button installs what
+is missing (onnxruntime, numpy and pillow, on Debian, Fedora and Arch; it asks for your
+password) and downloads the model
+[Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+(27 MB, Apache-2.0).
+
+## What works where
+
+| | X11 | GNOME on Wayland | Sway and similar | KDE Plasma |
+| --- | --- | --- | --- | --- |
+| Paint, pictures, depth | yes | yes | yes | yes |
+| Dragged windows | yes | yes | no | no |
+| Several fingers | first finger only | yes | yes | no |
+| Drift, slideshow, music | yes | yes | yes | no |
+| Less detail when busy, pause behind windows | yes | yes | yes | no |
+
+Touch is tested only on GNOME, with simulated fingers.
+
+**Desktop icons and other GNOME extensions:** tried with 20 popular ones on GNOME 48
+(Wayland), among them Dash to Dock, Dash to Panel, Blur my Shell, ArcMenu, Just
+Perfection, Tiling Shell and both Desktop Icons NG. Icons stay above the paint and the
+mouse still stirs beneath them. Blurred panels show the still picture.
+
+## Something wrong?
+
+`fluidwall --doctor` says what it is and how to fix it. Please paste its output into bug
+reports; it contains no names of files, users or computers.
 
 ## Remove
 
     systemctl --user disable --now fluidwall       # or switch off the extension
     sudo apt remove fluidwall                      # or: ninja -C build uninstall
-    rm -r ~/.config/fluidwall
+    rm -r ~/.config/fluidwall ~/.local/share/fluidwall ~/.cache/fluidwall    # settings, depth maps, model
 
 Your wallpaper setting is never changed, so nothing needs to be restored.
 

@@ -54,10 +54,10 @@ public:
             const float rate = m_config->fps;
             const float dt = m_clock.isValid() ? std::clamp(m_clock.restart() / 1000.f, .5f / rate, .05f) : 1 / rate;
             if (!m_clock.isValid()) m_clock.start();
-            const float path[1][4] = { { float(m_from.x()), float(m_from.y()), float(m_to.x()), float(m_to.y()) } };
-            if (m_clicked) fw_sim_click(m_sim, path[0][2], path[0][3], m_config->look.click);
-            fw_sim_step(m_sim, &m_config->look, path, m_stir ? 1 : 0, dt);
-            fw_sim_draw(m_sim, &m_config->look, framebufferObject()->handle());
+            const float path[1][6] = { { float(m_from.x()), float(m_from.y()), float(m_to.x()), float(m_to.y()) } };
+            if (m_clicked) fw_sim_click(m_sim, path[0][2], path[0][3], m_look.click);
+            fw_sim_step(m_sim, &m_look, path, m_stir ? 1 : 0, dt);
+            fw_sim_draw(m_sim, &m_look, framebufferObject()->handle());
         }
         m_stir = m_clicked = false;
         QQuickOpenGLUtils::resetOpenGLState();
@@ -88,6 +88,7 @@ private:
         m_config = fw_config_load(file);
         g_free(file);
         if (!m_preset.isEmpty()) fw_config_use_preset(m_config, m_preset.toUtf8().constData());
+        m_look = m_preset.isEmpty() ? *fw_config_look(m_config, m_path.toUtf8().constData()) : m_config->look;
         FwPlacement place = {};
         place.canvas_w = m_size.width();
         place.canvas_h = m_size.height();
@@ -104,10 +105,11 @@ private:
             g_error_free(err);
             return false;
         }
+        const float reach = fw_image_reach(m_path.toUtf8().constData(), pb);
         const int depth = fw_image_depth(m_path.toUtf8().constData(), &pb);
         fw_picture_unref(m_picture);
         m_picture = fw_picture_new(gdk_pixbuf_read_pixels(pb), gdk_pixbuf_get_width(pb), gdk_pixbuf_get_height(pb),
-                                   gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), w, h, depth);
+                                   gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), w, h, depth, reach);
         g_object_unref(pb);
         m_sim = fw_sim_new(m_engine, m_size.width(), m_size.height(), m_config->detail);
         fw_sim_show(m_sim, m_picture, &place, 0);
@@ -119,6 +121,7 @@ private:
     FwPicture *m_picture = nullptr;
     FwSim *m_sim = nullptr;
     FwConfig *m_config = nullptr;
+    FwLook m_look = {};
     QString m_path, m_preset;
     QSize m_size;
     QPointF m_from, m_to;

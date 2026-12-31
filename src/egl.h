@@ -5,3 +5,4 @@
 EGLDisplay fw_egl_display(EGLenum platform, void *native);
 // Creates an OpenGL 4.3 core context on an initialised display. NULL on failure.
 EGLContext fw_egl_context(EGLDisplay d, EGLint surface_type, EGLConfig *config);
+int fw_software(const char *renderer);   // GL_RENDERER is the CPU?

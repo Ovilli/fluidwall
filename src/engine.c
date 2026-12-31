@@ -18,7 +18,7 @@
 
 typedef struct { GLuint tex, fbo; int w, h; } Target;
 struct FwEngine { GLuint vao, vel, curl, swirl, div, prs, grad, map, draw; };
-struct FwPicture { GLuint tex; int full_w, full_h, refs, depth; };
+struct FwPicture { GLuint tex; int full_w, full_h, refs, depth; float reach; };
 typedef struct { FwPicture *pic; float xf[4], bg[3]; int edge; } Layer;
 struct FwSim {
     FwEngine *e;
@@ -39,7 +39,7 @@ static const char *VS =
     "  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0); }\n";
 
 // Uniform locations are fixed so that nothing is looked up per frame.
-enum { U_PX, U_ASP, U_DT, U_3, U_4, U_5, U_6, U_7, U_8, U_9, U_10, U_HOLD = 12, U_HOLD_XF = 13, U_SEG = 16, U_MV = 24 };
+enum { U_PX, U_ASP, U_DT, U_3, U_4, U_5, U_6, U_7, U_8, U_9, U_10, U_HOLD = 12, U_HOLD_XF = 13, U_REACH = 14, U_SEG = 16, U_MV = 24, U_EXT = 32 };
 #define U(n) "layout(location=" #n ") uniform "
 #define TEX_A "layout(binding=0) uniform sampler2D a;\n"
 #define TEX_B "layout(binding=1) uniform sampler2D b;\n"
@@ -55,16 +55,16 @@ enum { U_PX, U_ASP, U_DT, U_3, U_4, U_5, U_6, U_7, U_8, U_9, U_10, U_HOLD = 12, 
 // segment it travelled. Near or bright paint can be thicker: grabbed less, stops sooner.
 static const char *FS_VEL = HEAD TEX_A TEX_B TEX_P
     U(3) "int count;" U(4) "int near;" U(5) "float drag;" U(6) "float brush;" U(7) "float decay;" U(8) "float depth;" U(9) "vec4 xf;\n"
-    U(16) "vec4 seg[6];" U(24) "vec2 mv[6];\n"
+    U(16) "vec4 seg[8];" U(24) "vec2 mv[8];" U(32) "vec2 ext[8];\n"
     "void main(){ vec2 s=vec2(asp,1); vec2 v=texture(a, uv - dt*texture(a,uv).xy/s).xy; float thick=0.;\n"
     "  if(depth>0.){ vec2 q=uv+texture(b,uv).xy/s; vec4 c=textureLod(pic,vec2(q.x,1.-q.y)*xf.xy+xf.zw,4.);\n"
     "    thick=depth*(near!=0?c.a:smoothstep(.05,.8,dot(c.rgb,vec3(.3,.59,.11)))); }\n"
     "  v*=exp(-decay*(1.+4.*thick)*dt);\n"
     "  for(int i=0;i<count;i++){ vec2 p=uv*s-seg[i].xy, ab=seg[i].zw-seg[i].xy;\n"
-    "    vec2 d=p-ab*clamp(dot(p,ab)/max(dot(ab,ab),1e-9),0.,1.);\n"
+    "    vec2 d=p-ab*clamp(dot(p,ab)/max(dot(ab,ab),1e-9),0.,1.); d=max(abs(d)-ext[i],0.);\n"
     "    v=mix(v,mv[i],drag*(1.-.7*thick)*exp(-dot(d,d)/(brush*brush))); }\n"
     "  o=vec4(bad(v)?vec2(0):clamp(v,-4.,4.),0,1); }\n";
-_Static_assert(FW_MAX_STROKES == 6, "FS_VEL declares seg[6] and mv[6]");
+_Static_assert(FW_MAX_STROKES == 8, "FS_VEL declares arrays of 8");
 static const char *FS_CURL = HEAD TEX_A
     "void main(){ float L=texture(a,uv-vec2(px.x,0)).y, R=texture(a,uv+vec2(px.x,0)).y;\n"
     "  float B=texture(a,uv-vec2(0,px.y)).x, T=texture(a,uv+vec2(0,px.y)).x; o=vec4(.5*(R-L-T+B)); }\n";
@@ -84,13 +84,15 @@ static const char *FS_GRAD = HEAD TEX_A TEX_B
 // Displacement map: colour at p comes from picture(p + map(p)). Clicks add a
 // travelling ring here (out, then mostly back), because the solver would cancel
 // radial flow.
-static const char *FS_MAP = HEAD TEX_A TEX_B TEX_P U(3) "float heal;" U(4) "vec4 clicks[8];" U(12) "float hold;" U(13) "vec4 xf;\n"
+static const char *FS_MAP = HEAD TEX_A TEX_B TEX_P U(3) "float heal;" U(4) "vec4 clicks[8];" U(12) "float hold;" U(13) "vec4 xf;" U(14) "float reach;\n"
     "void main(){ vec2 s=vec2(asp,1), v=texture(b,uv).xy;\n"
     "  for(int i=0;i<8;i++) if(clicks[i].w>0.){ vec2 d=uv*s-clicks[i].xy; float r=length(d), t=clicks[i].z;\n"
     "    float k=(r-.55*t)/.05; v+=d/max(r,.05)*clicks[i].w*(2.3*k+.25)*exp(-k*k-2.*t); }\n"
     // With a depth map near things stand while the paint flows past them.
     "  if(hold>0.){ vec2 q=uv+texture(a,uv).xy/s; v*=1.-hold*smoothstep(.15,.75,textureLod(pic,vec2(q.x,1.-q.y)*xf.xy+xf.zw,2.).a); }\n"
-    "  vec2 m=-dt*v; m=(texture(a,uv+m/s).xy+m)*heal; o=vec4(bad(m)?vec2(0):m,0,1); }\n";
+    "  vec2 m=-dt*v; m=(texture(a,uv+m/s).xy+m)*heal;\n"
+    // Drawings stay recognisable if nothing gets far from its place.
+    "  if(reach<1.) m*=min(1.,reach/max(length(m),1e-6)); o=vec4(bad(m)?vec2(0):m,0,1); }\n";
 _Static_assert(MAX_CLICKS == 8, "FS_MAP declares clicks[8]");
 // The gloss treats the amount of displacement as paint thickness. It vanishes
 // with the displacement, so the picture at rest is untouched.
@@ -178,9 +180,10 @@ void fw_engine_begin(FwEngine *e) {
 
 // ---- pictures -------------------------------------------------------------
 FwPicture *fw_picture_new(const void *pixels, int w, int h, int stride, int channels, int full_w, int full_h,
-                          int near_in_alpha) {
+                          int near_in_alpha, float reach) {
     FwPicture *p = calloc(1, sizeof *p);
     p->refs = 1;
+    p->reach = reach;
     p->depth = near_in_alpha && channels == 4;
     p->full_w = full_w;
     p->full_h = full_h;
@@ -309,7 +312,7 @@ void fw_sim_show(FwSim *s, FwPicture *p, const FwPlacement *a, float fade_second
     if (!fade) { fw_picture_unref(s->old.pic); s->old.pic = NULL; }
 }
 
-void fw_sim_reset(FwSim *s) {
+static void still(FwSim *s) {
     Target *all[] = { &s->vel[0], &s->vel[1], &s->prs[0], &s->prs[1], &s->map[0], &s->map[1] };
     fw_engine_begin(s->e);
     for (int i = 0; i < 6; i++) {
@@ -319,6 +322,13 @@ void fw_sim_reset(FwSim *s) {
     memset(s->clicks, 0, sizeof s->clicks);
     s->quiet = 0;
     s->moving = 0;
+}
+
+void fw_sim_reset(FwSim *s) {
+    still(s);
+    s->fade = 1;
+    fw_picture_unref(s->old.pic);
+    s->old.pic = NULL;
 }
 
 int fw_sim_moving(const FwSim *s) { return s->moving || s->fade < 1; }
@@ -355,7 +365,7 @@ static void pass(Target *t) {
 
 static void swap(Target t[2]) { Target x = t[0]; t[0] = t[1]; t[1] = x; }
 
-void fw_sim_step(FwSim *s, const FwLook *k, const float strokes[][4], int count, float dt) {
+void fw_sim_step(FwSim *s, const FwLook *k, const float strokes[][6], int count, float dt) {
     if (s->fade < 1) {
         s->fade += s->fade_rate * dt;
         if (s->fade >= 1) {
@@ -369,12 +379,14 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float strokes[][4], int count,
     else s->quiet += dt;
     if (!s->moving) return;
     if (s->quiet > SETTLE * k->heal) {
-        fw_sim_reset(s);   // land exactly on the original picture
+        still(s);   // land exactly on the original picture
         return;
     }
 
-    float mv[FW_MAX_STROKES][2];
+    float seg[FW_MAX_STROKES][4], mv[FW_MAX_STROKES][2], ext[FW_MAX_STROKES][2];
     for (int i = 0; i < count; i++) {
+        memcpy(seg[i], strokes[i], sizeof seg[i]);
+        memcpy(ext[i], strokes[i] + 4, sizeof ext[i]);
         mv[i][0] = (strokes[i][2] - strokes[i][0]) / dt;
         mv[i][1] = (strokes[i][3] - strokes[i][1]) / dt;
         float len = hypotf(mv[i][0], mv[i][1]);
@@ -389,12 +401,17 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float strokes[][4], int count,
     use(s->e->vel, s, s->vel[0].tex, s->map[0].tex, dt);
     if (s->now.pic) bind(2, s->now.pic->tex);
     glUniform1i(U_3, count);
-    glUniform1i(U_4, s->now.pic && s->now.pic->depth);
-    if (count > 0) { glUniform4fv(U_SEG, count, strokes[0]); glUniform2fv(U_MV, count, mv[0]); }
+    int near = s->now.pic && s->now.pic->depth && k->hold > 0;
+    glUniform1i(U_4, near);
+    if (count > 0) {
+        glUniform4fv(U_SEG, count, seg[0]);
+        glUniform2fv(U_MV, count, mv[0]);
+        glUniform2fv(U_EXT, count, ext[0]);
+    }
     glUniform1f(U_5, k->drag);
     glUniform1f(U_6, k->brush);
     glUniform1f(U_7, k->damping + q * fmaxf(k->damping, 2 / k->heal));
-    glUniform1f(U_8, s->now.pic ? k->depth : 0);
+    glUniform1f(U_8, near ? k->hold : s->now.pic ? k->depth : 0);
     glUniform4fv(U_9, 1, s->now.xf);
     pass(&s->vel[1]); swap(s->vel);
 
@@ -417,8 +434,9 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float strokes[][4], int count,
     use(s->e->map, s, s->map[0].tex, s->vel[0].tex, dt);
     glUniform1f(U_3, expf(-dt / k->heal * (1 + q)));
     glUniform4fv(U_4, MAX_CLICKS, &s->clicks[0][0]);
-    glUniform1f(U_HOLD, s->now.pic && s->now.pic->depth ? k->depth : 0);
+    glUniform1f(U_HOLD, near ? k->hold : 0);
     glUniform4fv(U_HOLD_XF, 1, s->now.xf);
+    glUniform1f(U_REACH, k->reach > 0 ? k->reach : s->now.pic ? s->now.pic->reach : 1);
     pass(&s->map[1]); swap(s->map);
     for (int i = 0; i < MAX_CLICKS; i++)
         if ((s->clicks[i][2] += dt) > CLICK_LIFE) s->clicks[i][3] = 0;

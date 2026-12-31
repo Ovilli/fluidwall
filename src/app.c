@@ -2,6 +2,8 @@
 // main loop then sleeps until the backend reports the mouse.
 #include "backend.h"
 #include "config.h"
+#include "doctor.h"
+#include "egl.h"
 #include "image.h"
 #include "music.h"
 #include "session.h"
@@ -17,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 #define MAX_OUTPUTS 16
@@ -73,7 +76,7 @@ FwOutput *fw_add_output(const char *name, int x, int y, int lw, int lh, int w, i
 static void paint(FwOutput *o) {
     if (hidden || !o->sim) return;
     backend->current(o);
-    fw_sim_draw(o->sim, &config->look, 0);
+    fw_sim_draw(o->sim, o->look, 0);
     backend->present(o);
 }
 
@@ -100,6 +103,10 @@ static FwPlacement placement(const FwOutput *o, const FwWallpaper *w) {
 
 // Loads what each output should show. If any picture is unusable the windows
 // are hidden, so that the desktop's own wallpaper is visible instead.
+static void choose_paint(void) {
+    for (int i = 0; i < fw_output_count; i++) fw_outputs[i]->look = fw_config_look(config, fw_outputs[i]->picture);
+}
+
 static int load_pictures(void) {
     FwPicture *pics[MAX_OUTPUTS] = { 0 };
     FwPlacement places[MAX_OUTPUTS];
@@ -130,9 +137,10 @@ static int load_pictures(void) {
             ok = 0;
             break;
         }
+        float reach = fw_image_reach(walls[i].path, pb);
         int depth = fw_image_depth(walls[i].path, &pb);
         pics[i] = fw_picture_new(gdk_pixbuf_read_pixels(pb), gdk_pixbuf_get_width(pb), gdk_pixbuf_get_height(pb),
-                                 gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), fw, fh, depth);
+                                 gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), fw, fh, depth, reach);
         g_object_unref(pb);
         fprintf(stderr, "fluidwall: %s shows %s\n", fw_outputs[i]->name, walls[i].path);
         if (depth) fprintf(stderr, "fluidwall: with a depth map\n");
@@ -149,8 +157,11 @@ static int load_pictures(void) {
         if (ok) fw_sim_show(fw_outputs[i]->sim, pics[i], &places[i], hidden ? 0 : config->fade);
         else fw_sim_reset(fw_outputs[i]->sim);
         fw_picture_unref(pics[i]);
+        g_free(fw_outputs[i]->picture);
+        fw_outputs[i]->picture = g_strdup(walls[i].path);
         fw_wallpaper_clear(&walls[i]);
     }
+    choose_paint();
     return ok;
 }
 
@@ -180,7 +191,7 @@ void fw_resized(FwOutput *o) {
 }
 
 // ---- fingers: touchscreens, and an invisible one for the idle drift --------
-static struct { FwOutput *o; int id; float x, y, px, py; } fingers[FW_MAX_STROKES - 1];
+static struct { FwOutput *o; int id; float x, y, px, py; } fingers[FW_MAX_STROKES - 2];
 
 void fw_finger(int id, FwOutput *o, float x, float y) {
     int at = -1, unused = -1;
@@ -193,7 +204,7 @@ void fw_finger(int id, FwOutput *o, float x, float y) {
     if (at < 0) {
         if ((at = unused) < 0) return;   // more fingers than we follow
         fingers[at].id = id;
-        if (id != DRIFT) fw_sim_click(o->sim, x, y, config->look.click * .6f);
+        if (id != DRIFT) fw_sim_click(o->sim, x, y, o->look->click * .6f);
     }
     if (fingers[at].o != o) { fingers[at].o = o; fingers[at].px = x; fingers[at].py = y; }
     fingers[at].x = x;
@@ -230,7 +241,42 @@ static void drift_on(gint64 now) {   // half a slow loop
     else fw_finger(DRIFT, drift.o, drift.x + r * cosf(a), drift.y + r * sinf(a));
 }
 
-static void let_go(void) { memset(fingers, 0, sizeof fingers); drift.o = NULL; }
+// ---- windows being dragged push the paint along ----------------------------
+static GHashTable *windows;   // id -> where it was, double[4]
+
+void fw_window_gone(unsigned long id) { if (windows) g_hash_table_remove(windows, GSIZE_TO_POINTER(id)); }
+
+void fw_window(unsigned long id, double x, double y, double w, double h) {
+    if (!windows) windows = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+    double *was = g_hash_table_lookup(windows, GSIZE_TO_POINTER(id)), old[4];
+    if (!was) g_hash_table_insert(windows, GSIZE_TO_POINTER(id), was = g_new0(double, 4));
+    memcpy(old, was, sizeof old);
+    memcpy(was, (double[4]){ x, y, w, h }, sizeof old);
+    // Resized, new, or put somewhere else by the window manager: not dragged.
+    if (old[2] != w || old[3] != h || (old[0] == x && old[1] == y) || !config->windows || dormant || hidden) return;
+    for (int i = 0; i < fw_output_count; i++) {
+        FwOutput *o = fw_outputs[i];
+        if (hypot(x - old[0], y - old[1]) > o->lh / 2.) continue;
+        if (x > o->x + o->lw || y > o->y + o->lh || x + w < o->x || y + h < o->y) continue;
+        float *s = o->window_stroke;
+        if (!o->window_moved) {   // else it adds up until the output can draw
+            s[0] = (float)((old[0] + w / 2 - o->x) / o->lh);
+            s[1] = (float)(1 - (old[1] + h / 2 - o->y) / o->lh);
+        }
+        s[2] = (float)((x + w / 2 - o->x) / o->lh);
+        s[3] = (float)(1 - (y + h / 2 - o->y) / o->lh);
+        s[4] = (float)(w / 2 / o->lh);
+        s[5] = (float)(h / 2 / o->lh);
+        o->window_moved = 1;
+        begin();
+    }
+}
+
+static void let_go(void) {
+    memset(fingers, 0, sizeof fingers);
+    drift.o = NULL;
+    if (windows) g_hash_table_remove_all(windows);
+}
 
 // ---- slow graphics cards --------------------------------------------------
 // Times one output's drawing now and then without waiting for the result. If
@@ -318,23 +364,27 @@ static gboolean tick(gpointer u) {
     active = 0;
     for (int i = 0; i < fw_output_count; i++) {
         FwOutput *o = fw_outputs[i];
-        float strokes[FW_MAX_STROKES][4];
+        float strokes[FW_MAX_STROKES][6];
         int count = 0, ready = backend->ready(o);
         if (p.over == o) {
             if (ready && o->has_prev && (p.x != o->px || p.y != o->py))
-                memcpy(strokes[count++], (float[4]){ o->px, o->py, p.x, p.y }, sizeof strokes[0]);
+                memcpy(strokes[count++], (float[6]){ o->px, o->py, p.x, p.y }, sizeof strokes[0]);
             // While the output is busy the movement adds up for its next frame.
             if (ready || !o->has_prev) { o->px = p.x; o->py = p.y; o->has_prev = 1; }
-            if (p.clicked) fw_sim_click(o->sim, p.x, p.y, config->look.click);
+            if (p.clicked) fw_sim_click(o->sim, p.x, p.y, o->look->click);
         } else if (p.moved) {
             o->has_prev = 0;
         }
         for (int k = 0; k < (int)G_N_ELEMENTS(fingers) && ready; k++) {
             if (fingers[k].o != o || (fingers[k].x == fingers[k].px && fingers[k].y == fingers[k].py)) continue;
-            memcpy(strokes[count++], (float[4]){ fingers[k].px, fingers[k].py, fingers[k].x, fingers[k].y }, sizeof strokes[0]);
+            memcpy(strokes[count++], (float[6]){ fingers[k].px, fingers[k].py, fingers[k].x, fingers[k].y }, sizeof strokes[0]);
             fingers[k].px = fingers[k].x; fingers[k].py = fingers[k].y;
         }
-        if (!count && !fw_sim_moving(o->sim)) continue;
+        if (ready && o->window_moved) {
+            memcpy(strokes[count++], o->window_stroke, sizeof strokes[0]);
+            o->window_moved = 0;
+        }
+        if (!count && !fw_sim_moving(o->sim) && !o->window_moved) continue;
         if (!ready) { waiting = 1; continue; }   // invisible or busy; it will wake us
         backend->current(o);
         if (look && p.over != o && backend->covered(o)) {   // nobody sees it: be done at once
@@ -344,8 +394,8 @@ static gboolean tick(gpointer u) {
             continue;
         }
         timer_begin();
-        fw_sim_step(o->sim, &config->look, strokes, count, dt);
-        fw_sim_draw(o->sim, &config->look, 0);
+        fw_sim_step(o->sim, o->look, strokes, count, dt);
+        fw_sim_draw(o->sim, o->look, 0);
         timer_end();
         backend->present(o);
         if (fw_sim_moving(o->sim)) active = 1;
@@ -431,6 +481,7 @@ static gboolean reload(gpointer u) {
     int same = fw_wallpaper_same(old, config);
     if (config->drift != old->drift) plan_drift();
     if (!same) plan_slide();
+    choose_paint();
     fw_config_free(old);
     music(!dormant && config->music);
     set_fps();
@@ -449,6 +500,7 @@ static gboolean on_hup(gpointer u) { (void)u; fw_start_over("SIGHUP"); return G_
 static void usage(void) {
     puts("Usage: fluidwall [IMAGE]           use IMAGE instead of the desktop's wallpaper\n"
          "       fluidwall --test [DIR]      check the fluid without a screen, writing pictures to DIR\n"
+         "       fluidwall --doctor          find out what is wrong\n"
          "       fluidwall --show-config     print the settings in effect\n"
          "       fluidwall --version\n\n"
          "Settings: ~/.config/fluidwall/config.ini, or run fluidwall-settings.\n"
@@ -458,20 +510,23 @@ static void usage(void) {
 
 int main(int argc, char **argv) {
     args = argv;
+    prctl(PR_SET_NAME, "fluidwall");   // starting over through /proc/self/exe calls us "exe", hiding us from pkill
     if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) usage();
     if (argc > 1 && !strcmp(argv[1], "--version")) { puts("fluidwall " VERSION); return 0; }
     // Sleep instead of spinning inside the NVIDIA driver.
     g_setenv("__GL_YIELD", "USLEEP", FALSE);
     g_setenv("__GL_THREADED_OPTIMIZATIONS", "0", FALSE);
     if (argc > 1 && !strcmp(argv[1], "--test")) return fw_selftest(argc > 2 ? argv[2] : NULL);
+    if (argc > 1 && !strcmp(argv[1], "--doctor")) return fw_doctor();
     if (argc > 1 && !strcmp(argv[1], "--show-config")) {
         char *p = fw_config_path();
         FwConfig *c = fw_config_load(p);
         FwWallpaper w;
-        fw_config_print(c);
         fw_wallpaper_open();
         fw_wallpaper_get(c, NULL, "", &w);
-        g_print("showing=%s\n", w.path ? w.path : "");
+        fw_config_print(c, w.path);
+        char *map = w.path ? fw_image_depth_map(w.path) : NULL;
+        g_print("showing=%s\ndepth-map=%s\n", w.path ? w.path : "", map ? map : "");
         return 0;
     }
     if (argc > 1) image_arg = g_canonicalize_filename(argv[1], NULL);
@@ -487,6 +542,12 @@ int main(int argc, char **argv) {
     GFile *file = g_file_new_for_path(path);
     GFileMonitor *monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
     if (monitor) g_signal_connect(monitor, "changed", G_CALLBACK(reload_soon), NULL);
+    char *maps = fw_image_depth_dir();   // depth maps come and go
+    g_mkdir_with_parents(maps, 0755);
+    GFile *folder = g_file_new_for_path(maps);
+    GFileMonitor *arrivals = g_file_monitor_directory(folder, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (arrivals) g_signal_connect(arrivals, "changed", G_CALLBACK(desktop_changed), NULL);
+    g_free(maps);
     fw_wallpaper_watch(desktop_changed);
     config = fw_config_load(path);
     g_free(path);
@@ -508,7 +569,7 @@ int main(int argc, char **argv) {
     if (!backend) die("no Wayland or X11 display");
     const char *gpu = (const char *)glGetString(GL_RENDERER);
     // With a broken GPU driver Mesa renders on the CPU, which is far too heavy.
-    if (gpu && (strstr(gpu, "llvmpipe") || strstr(gpu, "softpipe")) && !getenv("FLUIDWALL_SOFTWARE"))
+    if (fw_software(gpu))
         fw_quit("no GPU acceleration, leaving the normal wallpaper alone");
     char *error = NULL;
     if (!(engine = fw_engine_new(&error))) fw_quit(error);

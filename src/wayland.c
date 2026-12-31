@@ -355,7 +355,8 @@ static void pointer(FwPointer *p) {
 }
 
 // From the GNOME extension: "m index x y", "c index x y" or "l" (left the wallpaper);
-// for touch "t finger index x y" and "e finger" (lifted).
+// for touch "t finger index x y" and "e finger" (lifted); for a window being dragged
+// "w id x y width height" in the desktop layout and "x id" (let go).
 static gboolean on_stdin(gint fd, GIOCondition c, gpointer u) {
     (void)c; (void)u;
     static char buf[4096];
@@ -378,6 +379,10 @@ static gboolean on_stdin(gint fd, GIOCondition c, gpointer u) {
             finger(id, x, y);
             continue;
         }
+        unsigned long win;
+        double w, h;
+        if (sscanf(line, "w %lu %lf %lf %lf %lf", &win, &x, &y, &w, &h) == 5) { fw_window(win, x, y, w, h); continue; }
+        if (sscanf(line, "x %lu", &win) == 1) { fw_window_gone(win); continue; }
         if (sscanf(line, "e %d", &id) == 1) { touch_up(NULL, NULL, 0, 0, id); continue; }
         under = NULL;
         if (sscanf(line, "%c %d %lf %lf", &kind, &i, &x, &y) == 4)

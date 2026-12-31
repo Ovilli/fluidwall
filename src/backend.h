@@ -9,8 +9,12 @@ typedef struct {
     void *window;             // owned by the backend
     // owned by app.c:
     FwSim *sim;
+    char *picture;            // path of what it shows
+    const FwLook *look;       // belongs to the config
     int has_prev;
     float px, py;
+    float window_stroke[6];   // how far a dragged window came since the last frame
+    int window_moved;
 } FwOutput;
 
 typedef struct {
@@ -43,6 +47,8 @@ extern FwOutput *fw_outputs[];
 extern int fw_output_count;
 void fw_wake(void);                        // input arrived or a frame can be drawn
 void fw_finger(int id, FwOutput *o, float x, float y);   // touch: down or moved there; o NULL: lifted
+void fw_window(unsigned long id, double x, double y, double w, double h);   // a window is there now, in the desktop layout
+void fw_window_gone(unsigned long id);
 void fw_repaint(FwOutput *o);              // contents were lost
 void fw_resized(FwOutput *o);              // o->w/h changed
 void fw_start_over(const char *why);       // layout changed; happens when not dormant

@@ -37,5 +37,6 @@ if pulseaudio --start --exit-idle-time=-1 -n -L "module-null-sink sink_name=n" -
     shot q0; paplay beat.wav & sleep 3; shot q1; ok "beats stir" '[ $(differ q0.png q1.png) -gt 20 ]'
     rm "$CONF"; sleep 1.5; ok "off again: stops listening" '[ $(streams) = 0 ]'; pulseaudio --kill
 fi
+"$BIN" --doctor > doc 2>&1; ok "doctor: all well" '[ $? = 0 ] || { cat doc; false; }'
 swaymsg -q exit; ok "compositor gone: exits" 'until_true 30 "! alive"'
 finish
