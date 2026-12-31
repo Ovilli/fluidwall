@@ -88,7 +88,9 @@ def check(self):
     assert paint_of("b") == ("honey", 7), "new pictures use the last choice"
     w.set_preset("glass"); w.config.save()
     assert paint_of("a") == ("honey", 7) and paint_of("b")[0] == "glass" and w.remembered.get_visible()
-    w.forget_paints(None)
+    paint_of("a"); w.forget_paints(None)
+    assert paint_of("a") == paint_of("b") == ("honey", 7), "same for all means the paint on show"
+    paint_of("b"); w.set_preset("glass"); w.forget_paints(None)
     assert paint_of("a")[0] == paint_of("b")[0] == "glass" and not w.remembered.get_visible()
     w.set_preset("classic"); assert not w.changed.get_sensitive()
     w.scales["reach"].set_value(.23); assert w.changed.get_subtitle() == "Changed: Reach"

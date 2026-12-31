@@ -214,7 +214,7 @@ class Window(Adw.PreferencesWindow):
         self.show_changed()
         own = self.own_paints()
         self.remembered.set_visible(bool(own))
-        self.remembered.set_subtitle(f"{len(own)} so far. Other pictures use what you chose last")
+        self.remembered.set_subtitle(f"{len(own)} so far. All others use what you chose last")
         for key, scale in self.scales.items():
             if key in self.values:
                 scale.set_value(float(self.values[key]))
@@ -248,10 +248,12 @@ class Window(Adw.PreferencesWindow):
         self.show_changed()
 
     def forget_paints(self, _):
+        self.set_paint({})   # the paint on show becomes the common one
         for group in self.own_paints():
             self.config.file.remove_group(group)
         self.config.save()
         self.show_values()
+        self.add_toast(Adw.Toast(title="All pictures have this paint now"))
 
     def paint_page(self):
         page = Adw.PreferencesPage(title="Paint", icon_name="applications-graphics-symbolic")
@@ -272,7 +274,7 @@ class Window(Adw.PreferencesWindow):
         self.changed.set_activatable_widget(reset)
         g.add(self.changed)
         self.remembered = Adw.ActionRow(title="Pictures with their own paint")
-        same = Gtk.Button(label="Same for all", valign=Gtk.Align.CENTER, tooltip_text="Forget them and use the last chosen paint everywhere")
+        same = Gtk.Button(label="Same for all", valign=Gtk.Align.CENTER, tooltip_text="Give all pictures the paint you see now")
         same.connect("clicked", self.forget_paints)
         self.remembered.add_suffix(same)
         g.add(self.remembered)

@@ -119,7 +119,8 @@ brings back the defaults, with an undo; it keeps your mixes and depth maps.
 * **Glass** is made for drawings, photos and anything with people or lines. The picture
   bends like liquid glass.
 * What you choose is kept for the picture on show and comes back with it. Pictures
-  without a choice of their own use your last one. *Same for all* forgets them.
+  without a choice of their own use your last one. *Same for all* gives every
+  picture the paint you see.
 
 *Reset the paint* puts the sliders back to how the kind of paint comes.
 
