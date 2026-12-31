@@ -7,11 +7,17 @@ Copyright: 2026 ovilli and the Fluidwall contributors
            2017 Pavel Dobryakov
 License: Expat
 
-Files: data/default.jpg media/*
+Files: data/default.jpg
 Copyright: 2026 ovilli and the Fluidwall contributors
 License: CC0-1.0
  On Debian systems the text of the CC0 1.0 Universal license is in
  /usr/share/common-licenses/CC0-1.0.
+
+Files: media/*
+Copyright: the respective owners of the wallpapers shown
+License: not-covered
+ Recording of the program showing third-party wallpapers as examples. The
+ wallpapers are not licensed by this project. Not installed by any package.
 
 Files: protocols/wlr-layer-shell-unstable-v1.xml
 Copyright: 2017 Drew DeVault
