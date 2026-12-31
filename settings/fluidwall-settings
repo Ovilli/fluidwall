@@ -515,7 +515,7 @@ class Window(Adw.PreferencesWindow):
         return row
 
     def more_page(self):
-        page = Adw.PreferencesPage(title="More", icon_name="preferences-other-symbolic")
+        page = Adw.PreferencesPage(title="More", name="more", icon_name="preferences-other-symbolic")
         g = self.group(page, "Music", "Ripples on the beat of whatever is playing. Draws continuously while music "
                                       "plays, so it uses more power. Nothing is recorded.")
         g.add(self.toggle("React to music", "", self.values.get("music") == "1",
@@ -534,8 +534,33 @@ class Window(Adw.PreferencesWindow):
         g.add(self.slider("power", "fps", "Frames per second", "Plugged in", 15, 144, 1, 0))
         g.add(self.slider("power", "fps-battery", "On battery", "Frames per second", 10, 144, 1, 0))
         g.add(self.slider("fluid", "detail", "Detail", "Finer swirls need more graphics power", 48, 256, 8, 0))
+        row = Adw.ActionRow(title="Reset all settings",
+                            subtitle="Also forgets the paint of each picture. Keeps your mixes, depth maps and wallpaper")
+        button = Gtk.Button(label="Reset", valign=Gtk.Align.CENTER, css_classes=["destructive-action"])
+        button.connect("clicked", lambda _: self.start_over("", "Everything is reset"))
+        row.add_suffix(button)
+        self.group(page, "Start over").add(row)
         self.show_values()
         return page
+
+    def start_over(self, text, message):
+        """Puts text in place of all settings, in a new window that can bring back the old ones."""
+        old = self.config.file.to_data()[0]
+        self.config.file = GLib.KeyFile()
+        if text:
+            self.config.file.load_from_data(text, len(text.encode()), GLib.KeyFileFlags.KEEP_COMMENTS)
+        self.config.save()
+        fresh = Window(self.get_application())
+        fresh.set_default_size(self.get_width() or 620, self.get_height() or 760)
+        fresh.set_visible_page_name("more")
+        toast = Adw.Toast(title=message, timeout=15)
+        if not text:
+            toast.set_button_label("Undo")
+            toast.connect("button-clicked", lambda _: fresh.start_over(old, "Your settings are back"))
+        fresh.add_toast(toast)
+        fresh.present()
+        self.close()
+        return fresh
 
 
 class App(Adw.Application):

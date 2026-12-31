@@ -90,6 +90,13 @@ def check(self):
     assert paint_of("a") == ("honey", 7) and paint_of("b")[0] == "glass" and w.remembered.get_visible()
     w.forget_paints(None)
     assert paint_of("a")[0] == paint_of("b")[0] == "glass" and not w.remembered.get_visible()
+    w.set_preset("wild"); w.config.set("music", "enabled", "true"); w.config.save()
+    kept = open(app.CONFIG).read()
+    fresh = w.start_over("", "reset")
+    assert fresh.config.effective()["music"] == "0" and fresh.presets[fresh.kind.get_selected()] == "classic"
+    assert not fresh.own_paints() and list(fresh.mix_rows) == ["my mix"]
+    back = fresh.start_over(kept, "undone")
+    assert open(app.CONFIG).read() == kept and back.presets[back.kind.get_selected()] == "wild"
     print("ok")
     self.quit()
 

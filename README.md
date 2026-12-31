@@ -104,7 +104,8 @@ Open **Fluid Wallpaper** from the applications, or edit
     [monitor HDMI-1]
     image=/path/to/another.jpg
 
-`fluidwall --show-config` prints what is in effect.
+`fluidwall --show-config` prints what is in effect. *Reset all settings* on the More page
+brings back the defaults, with an undo; it keeps your mixes and depth maps.
 
 ### Which paint for which picture
 
