@@ -33,6 +33,27 @@ printf '[picture]\nimage=%s\nfade=0\n' "$T/b.png" > "$CONF"; sleep 1; shot k1; o
 r=$(count restarting); printf '[picture]\nimage=%s\nfade=0\n[monitor screen]\nimage=%s\n' "$T/b.png" "$T/a.png" > "$CONF"; sleep 1; shot k2
 ok "config: picture per monitor" '[ $(differ rest.png k2.png) -le 1 ] && [ $(count restarting) = $r ]'
 echo garbage > "$CONF"; sleep .6; rm "$CONF"; sleep 1; ok "config: garbage and removal" alive
+# Drift: moves by itself, but not where nobody can see it.
+printf '[fluid]\ndrift=1\nheal=1\n' > "$CONF"; xdotool mousemove 1279 719; sleep 1; shot d0
+ok "drifts by itself" 'until_true 250 "shot d1; [ \$(differ d0.png d1.png) -gt 10 ]"'
+cat > cover.py <<'E'
+import gi, sys; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk
+def go(a):
+    w = Gtk.ApplicationWindow(application=a); w.present(); getattr(w, sys.argv[1])()
+a = Gtk.Application(); a.connect("activate", go); a.run([])
+E
+for how in maximize fullscreen; do
+    bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py $how >/dev/null 2>&1; W=$LAST; sleep 3.5
+    a=$(ticks); sleep 24; ok "$how: nothing is drawn behind it" '[ $(($(ticks)-a)) -le 3 ]'; kill $W; sleep 1
+done
+ok "window gone: drifts again" 'until_true 250 "shot d1; [ \$(differ d0.png d1.png) -gt 10 ]"'
+# Slideshow: skips what is no picture, falls back if there is none.
+mkdir show; cp b.png show/x.png; cp bad.jpg show/a.jpg; n=$(count .)
+printf '[picture]\nslideshow=%s\ninterval=1\nfade=0\n' "$T/show" > "$CONF"; ok "slideshow" 'until_true 40 "tail -1 log | grep -q show/x.png"'
+rm show/x.png; cp a.png show/y.png; ok "slideshow moves on" 'until_true 640 "tail -1 log | grep -q show/y.png"'
+rm show/*; printf '[picture]\nslideshow=%s\n' "$T/show" > "$CONF"; sleep 1.5; ok "empty slideshow: own wallpaper" 'alive && tail -1 log | grep -q a.png'
+printf '[fluid]\ndetail=256\n[power]\nfps=240\n' > "$CONF"; sleep 1; stir; stir; stir; ok "slow graphics: less detail" 'grep -q "less detail" log && alive'
+rm "$CONF"; sleep 1
 f=$(ls /proc/$P/fd | wc -l); for _ in 1 2 3 4 5; do kill -HUP $P; sleep 1; done; ok "restarts do not leak files" '[ $(ls /proc/$P/fd | wc -l) -le $f ]'
 kill -9 $WM; sleep .5; bg mutter --x11 >/dev/null 2>&1; sleep 4; shot m0; stir; shot m1; ok "window manager crash: still flows" 'alive && [ $(differ m0.png m1.png) -gt 100 ]'
 finish

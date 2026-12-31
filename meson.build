@@ -1,4 +1,4 @@
-project('fluidwall', 'c', version: '2.0.0', license: 'MIT', meson_version: '>=1.0',
+project('fluidwall', 'c', version: '2.1.0', license: 'MIT', meson_version: '>=1.0',
         default_options: ['c_std=gnu11', 'warning_level=2', 'buildtype=release'])
 
 prefix = get_option('prefix')
@@ -32,7 +32,7 @@ exe = executable('fluidwall',
                  dependency('wayland-egl'), dependency('wayland-cursor')])
 
 install_data('data/default.jpg', install_dir: pkgdata)
-install_data('settings/fluidwall-settings', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
+install_data('settings/fluidwall-settings', 'settings/fluidwall-depth', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 install_data('data/io.github.ovilli.Fluidwall.desktop', install_dir: get_option('datadir') / 'applications')
 install_data('data/io.github.ovilli.Fluidwall.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
 install_data('data/io.github.ovilli.Fluidwall.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')

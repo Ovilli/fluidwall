@@ -22,6 +22,7 @@
 #define MAX_OUTPUTS 16
 #define CALM_AFTER  4.0f   // left alone this long, half the frames will do
 #define CALM_FPS    30
+#define DRIFT       -1     // finger id of the idle drift
 
 FwOutput *fw_outputs[MAX_OUTPUTS];
 int fw_output_count;
@@ -36,7 +37,8 @@ static const char *want_restart;
 static int want_reload;
 static GSource *ticker;
 static gint64 next_frame;
-static guint reload_timer;
+static guint reload_timer, slide_timer, drift_timer;
+static int level;                 // how far detail was lowered for a slow GPU
 
 // ---- leaving --------------------------------------------------------------
 void fw_quit(const char *why) { fprintf(stderr, "fluidwall: %s\n", why); exit(0); }
@@ -53,6 +55,11 @@ static void restart(const char *why) {
 }
 
 void fw_wake(void) { g_source_set_ready_time(ticker, active ? next_frame : 0); }
+static void set_fps(void) { fps = fw_on_battery() ? config->fps_battery : config->fps; }
+static void begin(void) {                  // something other than the mouse wants frames
+    if (!active) { active = 1; next_frame = 0; set_fps(); }
+    fw_wake();
+}
 void fw_start_over(const char *why) { want_restart = why; g_source_set_ready_time(ticker, 0); }
 
 // ---- outputs and pictures -------------------------------------------------
@@ -123,10 +130,12 @@ static int load_pictures(void) {
             ok = 0;
             break;
         }
+        int depth = fw_image_depth(walls[i].path, &pb);
         pics[i] = fw_picture_new(gdk_pixbuf_read_pixels(pb), gdk_pixbuf_get_width(pb), gdk_pixbuf_get_height(pb),
-                                 gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), fw, fh);
+                                 gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), fw, fh, depth);
         g_object_unref(pb);
         fprintf(stderr, "fluidwall: %s shows %s\n", fw_outputs[i]->name, walls[i].path);
+        if (depth) fprintf(stderr, "fluidwall: with a depth map\n");
         for (int j = i + 1; j < fw_output_count; j++)
             if (!g_strcmp0(walls[i].path, walls[j].path)) {
                 pics[j] = fw_picture_ref(pics[i]);
@@ -154,10 +163,13 @@ static void refresh(void) {
     next_frame = 0;
 }
 
+static int detail_now(void) { return MAX(32, level == 0 ? config->detail : level == 1 ? config->detail * 2 / 3 : config->detail * 4 / 9); }
+static void set_detail(void) { for (int i = 0; i < fw_output_count; i++) fw_sim_detail(fw_outputs[i]->sim, detail_now()); }
+
 static void new_sim(FwOutput *o) {
     backend->current(o);
     fw_sim_free(o->sim);
-    o->sim = fw_sim_new(engine, o->w, o->h, config->detail);
+    o->sim = fw_sim_new(engine, o->w, o->h, detail_now());
 }
 
 void fw_resized(FwOutput *o) {
@@ -165,6 +177,99 @@ void fw_resized(FwOutput *o) {
     new_sim(o);
     want_reload = 1;
     fw_wake();
+}
+
+// ---- fingers: touchscreens, and an invisible one for the idle drift --------
+static struct { FwOutput *o; int id; float x, y, px, py; } fingers[FW_MAX_STROKES - 1];
+
+void fw_finger(int id, FwOutput *o, float x, float y) {
+    int at = -1, unused = -1;
+    for (int i = 0; i < (int)G_N_ELEMENTS(fingers); i++) {
+        if (!fingers[i].o) unused = i;
+        else if (fingers[i].id == id) at = i;
+    }
+    if (!o) { if (at >= 0) fingers[at].o = NULL; return; }
+    if (dormant || hidden) return;
+    if (at < 0) {
+        if ((at = unused) < 0) return;   // more fingers than we follow
+        fingers[at].id = id;
+        if (id != DRIFT) fw_sim_click(o->sim, x, y, config->look.click * .6f);
+    }
+    if (fingers[at].o != o) { fingers[at].o = o; fingers[at].px = x; fingers[at].py = y; }
+    fingers[at].x = x;
+    fingers[at].y = y;
+    begin();
+}
+
+static struct { FwOutput *o; gint64 start; float x, y, turn; } drift;
+
+static gboolean drift_due(gpointer u);
+static void plan_drift(void) {
+    if (drift_timer) { g_source_remove(drift_timer); drift_timer = 0; }
+    if (config->drift > 0 && !dormant) drift_timer = g_timeout_add((guint)g_random_int_range(8000, 20000), drift_due, NULL);
+}
+static gboolean drift_due(gpointer u) {
+    (void)u;
+    drift_timer = 0;
+    FwOutput *o = fw_outputs[g_random_int_range(0, fw_output_count)];
+    if (!hidden && !fw_on_battery() && !backend->covered(o)) {
+        drift.o = o;
+        drift.start = g_get_monotonic_time();
+        drift.x = (float)g_random_double_range(.25, .75) * o->w / o->h;
+        drift.y = (float)g_random_double_range(.3, .7);
+        drift.turn = (float)g_random_double_range(0, 6.28);
+        begin();
+    }
+    plan_drift();
+    return G_SOURCE_REMOVE;
+}
+static void drift_on(gint64 now) {   // half a slow loop
+    if (!drift.o) return;
+    float t = (now - drift.start) / 4e6f, a = drift.turn + 3.5f * t, r = .06f + .2f * config->drift;
+    if (t >= 1) { fw_finger(DRIFT, NULL, 0, 0); drift.o = NULL; }
+    else fw_finger(DRIFT, drift.o, drift.x + r * cosf(a), drift.y + r * sinf(a));
+}
+
+static void let_go(void) { memset(fingers, 0, sizeof fingers); drift.o = NULL; }
+
+// ---- slow graphics cards --------------------------------------------------
+// Times one output's drawing now and then without waiting for the result. If
+// it takes most of a frame, the solver gets coarser; tried again after a while.
+static GLuint timer;
+static int timing, samples;        // timing: 1 = running, 2 = result pending
+static float load;
+static gint64 lowered;
+
+static void timer_begin(void) {
+    if (!config->adaptive || timing) return;
+    if (!timer) glGenQueries(1, &timer);
+    glBeginQuery(GL_TIME_ELAPSED, timer);
+    timing = 1;
+}
+static void timer_end(void) { if (timing == 1) { glEndQuery(GL_TIME_ELAPSED); timing = 2; } }
+
+static void set_level(int l) { level = l; load = 0; samples = 0; set_detail(); }
+
+static void judge(int rate, gint64 now) {
+    GLint there = 0;
+    if (timing != 2) return;
+    glGetQueryObjectiv(timer, GL_QUERY_RESULT_AVAILABLE, &there);
+    if (!there) return;
+    GLuint64 ns = 0;
+    int busy = 0;
+    glGetQueryObjectui64v(timer, GL_QUERY_RESULT, &ns);
+    timing = 0;
+    for (int i = 0; i < fw_output_count; i++) busy += fw_sim_moving(fw_outputs[i]->sim);
+    float share = ns / 1e9f * rate * MAX(busy, 1);
+    load = samples++ ? .9f * load + .1f * share : share;
+    if (samples > 40 && load > .6f && level < 3) {
+        fprintf(stderr, "fluidwall: the graphics card is busy (%.0f%% of a frame), less detail\n", load * 100);
+        set_level(level + 1);
+        lowered = now;
+    } else if (level && now - lowered > 300 * G_USEC_PER_SEC) {
+        set_level(level - 1);
+        lowered = now;
+    }
 }
 
 // ---- drawing --------------------------------------------------------------
@@ -188,13 +293,14 @@ static gboolean tick(gpointer u) {
             if (p.moved) g_usleep(50000);
             return G_SOURCE_CONTINUE;
         }
-        fps = fw_on_battery() ? config->fps_battery : config->fps;
+        set_fps();
         next_frame = 0;
     }
     float quiet = INFINITY;
     for (int i = 0; i < fw_output_count; i++)
         if (fw_sim_moving(fw_outputs[i]->sim)) quiet = fminf(quiet, fw_sim_quiet(fw_outputs[i]->sim));
     int rate = active && !p.over && quiet > CALM_AFTER ? MIN(fps, CALM_FPS) : fps;
+    if (level == 3) rate = MIN(rate, CALM_FPS);
     // Real time, so a slow GPU drops frames instead of flowing in slow motion;
     // bounded, because the solver gets coarse with long steps.
     static gint64 last;
@@ -202,26 +308,46 @@ static gboolean tick(gpointer u) {
     float dt = CLAMP((start - last) / 1e6f, .5f / rate, MAX(1.f / rate, .05f));
     if (!active) dt = 1.f / rate;
     last = start;
+    judge(rate, start);
+    drift_on(start);
+    static gint64 looked;
+    int look = start - looked > 500000;
+    if (look) looked = start;
 
     int waiting = 0;
     active = 0;
     for (int i = 0; i < fw_output_count; i++) {
         FwOutput *o = fw_outputs[i];
-        float path[4];
-        int stir = 0;
+        float strokes[FW_MAX_STROKES][4];
+        int count = 0, ready = backend->ready(o);
         if (p.over == o) {
-            stir = o->has_prev && (p.x != o->px || p.y != o->py);
-            memcpy(path, (float[4]){ o->px, o->py, p.x, p.y }, sizeof path);
-            o->px = p.x; o->py = p.y; o->has_prev = 1;
+            if (ready && o->has_prev && (p.x != o->px || p.y != o->py))
+                memcpy(strokes[count++], (float[4]){ o->px, o->py, p.x, p.y }, sizeof strokes[0]);
+            // While the output is busy the movement adds up for its next frame.
+            if (ready || !o->has_prev) { o->px = p.x; o->py = p.y; o->has_prev = 1; }
             if (p.clicked) fw_sim_click(o->sim, p.x, p.y, config->look.click);
         } else if (p.moved) {
             o->has_prev = 0;
         }
-        if (!stir && !fw_sim_moving(o->sim)) continue;
-        if (!backend->ready(o)) { waiting = 1; continue; }   // invisible or busy; it will wake us
+        for (int k = 0; k < (int)G_N_ELEMENTS(fingers) && ready; k++) {
+            if (fingers[k].o != o || (fingers[k].x == fingers[k].px && fingers[k].y == fingers[k].py)) continue;
+            memcpy(strokes[count++], (float[4]){ fingers[k].px, fingers[k].py, fingers[k].x, fingers[k].y }, sizeof strokes[0]);
+            fingers[k].px = fingers[k].x; fingers[k].py = fingers[k].y;
+        }
+        if (!count && !fw_sim_moving(o->sim)) continue;
+        if (!ready) { waiting = 1; continue; }   // invisible or busy; it will wake us
         backend->current(o);
-        fw_sim_step(o->sim, &config->look, stir ? path : NULL, dt);
-        paint(o);
+        if (look && p.over != o && backend->covered(o)) {   // nobody sees it: be done at once
+            if (drift.o == o) drift.o = NULL;
+            fw_sim_reset(o->sim);
+            paint(o);
+            continue;
+        }
+        timer_begin();
+        fw_sim_step(o->sim, &config->look, strokes, count, dt);
+        fw_sim_draw(o->sim, &config->look, 0);
+        timer_end();
+        backend->present(o);
         if (fw_sim_moving(o->sim)) active = 1;
     }
     // Keep following the cursor for a moment so that a stroke is not cut short.
@@ -253,9 +379,8 @@ static void beat(float strength) {
         if (backend->covered(o)) continue;
         float x = (float)g_random_double_range(.1, .9) * o->w / o->h, y = (float)g_random_double_range(.1, .9);
         fw_sim_click(o->sim, x, y, strength * config->music_level * .5f);
-        if (!active) { active = 1; next_frame = 0; fps = fw_on_battery() ? config->fps_battery : config->fps; }
+        begin();
     }
-    fw_wake();
 }
 
 static void music(int on) { if (on) fw_music_start(beat); else fw_music_stop(); }
@@ -265,6 +390,8 @@ static void set_dormant(int on) {
     if (!backend) return;   // still starting up
     backend->listen(!on);
     music(!on && config->music);
+    let_go();
+    plan_drift();
     if (on) return;
     for (int i = 0; i < fw_output_count; i++) {
         backend->current(fw_outputs[i]);
@@ -278,6 +405,20 @@ static void set_dormant(int on) {
 
 static void resumed(void) { fw_start_over("resumed from sleep"); }   // GPU memory may be garbage now
 
+static void plan_slide(void);
+static gboolean slide_due(gpointer u) {
+    (void)u;
+    slide_timer = 0;
+    want_reload = 1;   // done after unlocking if the screen is locked
+    fw_wake();
+    plan_slide();
+    return G_SOURCE_REMOVE;
+}
+static void plan_slide(void) {
+    if (slide_timer) { g_source_remove(slide_timer); slide_timer = 0; }
+    if (config->slideshow && !image_arg) slide_timer = g_timeout_add_seconds(fw_slide_left(config->interval) + 1, slide_due, NULL);
+}
+
 static gboolean reload(gpointer u) {
     (void)u;
     reload_timer = 0;
@@ -285,13 +426,14 @@ static gboolean reload(gpointer u) {
     char *path = fw_config_path();
     config = fw_config_load(path);
     g_free(path);
-    if (config->detail != old->detail)
-        for (int i = 0; i < fw_output_count; i++) new_sim(fw_outputs[i]);
+    if (config->detail != old->detail || config->adaptive != old->adaptive) set_level(0);
     // Sliders only need the new numbers; pictures are reloaded if they differ.
-    int same = config->detail == old->detail && fw_wallpaper_same(old, config);
+    int same = fw_wallpaper_same(old, config);
+    if (config->drift != old->drift) plan_drift();
+    if (!same) plan_slide();
     fw_config_free(old);
     music(!dormant && config->music);
-    fps = fw_on_battery() ? config->fps_battery : config->fps;
+    set_fps();
     if (!same) want_reload = 1;
     fw_wake();
     return G_SOURCE_REMOVE;
@@ -324,7 +466,12 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--test")) return fw_selftest(argc > 2 ? argv[2] : NULL);
     if (argc > 1 && !strcmp(argv[1], "--show-config")) {
         char *p = fw_config_path();
-        fw_config_print(fw_config_load(p));
+        FwConfig *c = fw_config_load(p);
+        FwWallpaper w;
+        fw_config_print(c);
+        fw_wallpaper_open();
+        fw_wallpaper_get(c, NULL, "", &w);
+        g_print("showing=%s\n", w.path ? w.path : "");
         return 0;
     }
     if (argc > 1) image_arg = g_canonicalize_filename(argv[1], NULL);
@@ -368,11 +515,13 @@ int main(int argc, char **argv) {
     fprintf(stderr, "fluidwall: %s, %d output(s), %s\n", backend->name, fw_output_count, gpu ? gpu : "?");
 
     for (int i = 0; i < fw_output_count; i++) new_sim(fw_outputs[i]);
-    fps = fw_on_battery() ? config->fps_battery : config->fps;
+    set_fps();
     refresh();
     if (hidden && image_arg) die("nothing to show");
     backend->listen(!dormant);
     music(!dormant && config->music);
+    plan_drift();
+    plan_slide();
     fw_wake();
     for (;;) g_main_context_iteration(NULL, TRUE);
 }

@@ -18,7 +18,7 @@
 
 typedef struct { GLuint tex, fbo; int w, h; } Target;
 struct FwEngine { GLuint vao, vel, curl, swirl, div, prs, grad, map, draw; };
-struct FwPicture { GLuint tex; int full_w, full_h, refs; };
+struct FwPicture { GLuint tex; int full_w, full_h, refs, depth; };
 typedef struct { FwPicture *pic; float xf[4], bg[3]; int edge; } Layer;
 struct FwSim {
     FwEngine *e;
@@ -39,7 +39,7 @@ static const char *VS =
     "  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0); }\n";
 
 // Uniform locations are fixed so that nothing is looked up per frame.
-enum { U_PX, U_ASP, U_DT, U_3, U_4, U_5, U_6, U_7, U_8, U_9, U_10 };
+enum { U_PX, U_ASP, U_DT, U_3, U_4, U_5, U_6, U_7, U_8, U_9, U_10, U_HOLD = 12, U_HOLD_XF = 13, U_SEG = 16, U_MV = 24 };
 #define U(n) "layout(location=" #n ") uniform "
 #define TEX_A "layout(binding=0) uniform sampler2D a;\n"
 #define TEX_B "layout(binding=1) uniform sampler2D b;\n"
@@ -51,17 +51,20 @@ enum { U_PX, U_ASP, U_DT, U_3, U_4, U_5, U_6, U_7, U_8, U_9, U_10 };
     "float L=texture(" s ",uv-vec2(px.x,0))." c ", R=texture(" s ",uv+vec2(px.x,0))." c ";\n" \
     "float B=texture(" s ",uv-vec2(0,px.y))." c ", T=texture(" s ",uv+vec2(0,px.y))." c ";\n"
 
-// Advect velocity, then drag it towards the cursor velocity along the segment
-// the cursor travelled. Bright paint can be thicker: grabbed less, stops sooner.
+// Advect velocity, then drag it towards the velocity of each stroke along the
+// segment it travelled. Near or bright paint can be thicker: grabbed less, stops sooner.
 static const char *FS_VEL = HEAD TEX_A TEX_B TEX_P
-    U(3) "vec4 seg;" U(4) "vec2 mv;" U(5) "float drag;" U(6) "float brush;" U(7) "float decay;" U(8) "float depth;" U(9) "vec4 xf;\n"
+    U(3) "int count;" U(4) "int near;" U(5) "float drag;" U(6) "float brush;" U(7) "float decay;" U(8) "float depth;" U(9) "vec4 xf;\n"
+    U(16) "vec4 seg[6];" U(24) "vec2 mv[6];\n"
     "void main(){ vec2 s=vec2(asp,1); vec2 v=texture(a, uv - dt*texture(a,uv).xy/s).xy; float thick=0.;\n"
-    "  if(depth>0.){ vec2 q=uv+texture(b,uv).xy/s; vec3 c=textureLod(pic,vec2(q.x,1.-q.y)*xf.xy+xf.zw,4.).rgb;\n"
-    "    thick=depth*smoothstep(.05,.8,dot(c,vec3(.3,.59,.11))); }\n"
+    "  if(depth>0.){ vec2 q=uv+texture(b,uv).xy/s; vec4 c=textureLod(pic,vec2(q.x,1.-q.y)*xf.xy+xf.zw,4.);\n"
+    "    thick=depth*(near!=0?c.a:smoothstep(.05,.8,dot(c.rgb,vec3(.3,.59,.11)))); }\n"
     "  v*=exp(-decay*(1.+4.*thick)*dt);\n"
-    "  vec2 p=uv*s, ab=seg.zw-seg.xy; float t=clamp(dot(p-seg.xy,ab)/max(dot(ab,ab),1e-9),0.,1.);\n"
-    "  vec2 d=p-seg.xy-ab*t; v=mix(v,mv,drag*(1.-.7*thick)*exp(-dot(d,d)/(brush*brush)));\n"
+    "  for(int i=0;i<count;i++){ vec2 p=uv*s-seg[i].xy, ab=seg[i].zw-seg[i].xy;\n"
+    "    vec2 d=p-ab*clamp(dot(p,ab)/max(dot(ab,ab),1e-9),0.,1.);\n"
+    "    v=mix(v,mv[i],drag*(1.-.7*thick)*exp(-dot(d,d)/(brush*brush))); }\n"
     "  o=vec4(bad(v)?vec2(0):clamp(v,-4.,4.),0,1); }\n";
+_Static_assert(FW_MAX_STROKES == 6, "FS_VEL declares seg[6] and mv[6]");
 static const char *FS_CURL = HEAD TEX_A
     "void main(){ float L=texture(a,uv-vec2(px.x,0)).y, R=texture(a,uv+vec2(px.x,0)).y;\n"
     "  float B=texture(a,uv-vec2(0,px.y)).x, T=texture(a,uv+vec2(0,px.y)).x; o=vec4(.5*(R-L-T+B)); }\n";
@@ -81,10 +84,12 @@ static const char *FS_GRAD = HEAD TEX_A TEX_B
 // Displacement map: colour at p comes from picture(p + map(p)). Clicks add a
 // travelling ring here (out, then mostly back), because the solver would cancel
 // radial flow.
-static const char *FS_MAP = HEAD TEX_A TEX_B U(3) "float heal;" U(4) "vec4 clicks[8];\n"
+static const char *FS_MAP = HEAD TEX_A TEX_B TEX_P U(3) "float heal;" U(4) "vec4 clicks[8];" U(12) "float hold;" U(13) "vec4 xf;\n"
     "void main(){ vec2 s=vec2(asp,1), v=texture(b,uv).xy;\n"
     "  for(int i=0;i<8;i++) if(clicks[i].w>0.){ vec2 d=uv*s-clicks[i].xy; float r=length(d), t=clicks[i].z;\n"
     "    float k=(r-.55*t)/.05; v+=d/max(r,.05)*clicks[i].w*(2.3*k+.25)*exp(-k*k-2.*t); }\n"
+    // With a depth map near things stand while the paint flows past them.
+    "  if(hold>0.){ vec2 q=uv+texture(a,uv).xy/s; v*=1.-hold*smoothstep(.15,.75,textureLod(pic,vec2(q.x,1.-q.y)*xf.xy+xf.zw,2.).a); }\n"
     "  vec2 m=-dt*v; m=(texture(a,uv+m/s).xy+m)*heal; o=vec4(bad(m)?vec2(0):m,0,1); }\n";
 _Static_assert(MAX_CLICKS == 8, "FS_MAP declares clicks[8]");
 // The gloss treats the amount of displacement as paint thickness. It vanishes
@@ -172,9 +177,11 @@ void fw_engine_begin(FwEngine *e) {
 }
 
 // ---- pictures -------------------------------------------------------------
-FwPicture *fw_picture_new(const void *pixels, int w, int h, int stride, int channels, int full_w, int full_h) {
+FwPicture *fw_picture_new(const void *pixels, int w, int h, int stride, int channels, int full_w, int full_h,
+                          int near_in_alpha) {
     FwPicture *p = calloc(1, sizeof *p);
     p->refs = 1;
+    p->depth = near_in_alpha && channels == 4;
     p->full_w = full_w;
     p->full_h = full_h;
     glActiveTexture(GL_TEXTURE0);
@@ -242,6 +249,34 @@ static Target target(int w, int h, GLenum fmt) {
 
 static void drop(Target *t) { glDeleteFramebuffers(1, &t->fbo); glDeleteTextures(1, &t->tex); }
 
+static void make_grid(FwSim *s, int detail) {
+    int gw = (int)lroundf((float)detail * s->w / s->h);
+    if (gw < 4) gw = 4;
+    for (int k = 0; k < 2; k++) {
+        s->vel[k] = target(gw, detail, GL_RG16F);
+        s->prs[k] = target(gw, detail, GL_R16F);
+    }
+    s->curl = target(gw, detail, GL_R16F);
+    s->div = target(gw, detail, GL_R16F);
+}
+
+static void drop_grid(FwSim *s) {
+    for (int k = 0; k < 2; k++) { drop(&s->vel[k]); drop(&s->prs[k]); }
+    drop(&s->curl);
+    drop(&s->div);
+}
+
+void fw_sim_detail(FwSim *s, int detail) {
+    if (s->vel[0].h == detail) return;
+    FwSim old = *s;
+    fw_engine_begin(s->e);
+    make_grid(s, detail);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, old.vel[0].fbo);   // keep flowing
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->vel[0].fbo);
+    glBlitFramebuffer(0, 0, old.vel[0].w, old.vel[0].h, 0, 0, s->vel[0].w, s->vel[0].h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    drop_grid(&old);
+}
+
 FwSim *fw_sim_new(FwEngine *e, int w, int h, int detail) {
     FwSim *s = calloc(1, sizeof *s);
     s->e = e;
@@ -249,23 +284,15 @@ FwSim *fw_sim_new(FwEngine *e, int w, int h, int detail) {
     s->h = h;
     s->fade = 1;
     fw_engine_begin(e);
-    int gw = (int)lroundf((float)detail * w / h);
-    if (gw < 4) gw = 4;
-    for (int k = 0; k < 2; k++) {
-        s->vel[k] = target(gw, detail, GL_RG16F);
-        s->prs[k] = target(gw, detail, GL_R16F);
-        s->map[k] = target(w / MAP_DIV + 1, h / MAP_DIV + 1, GL_RG32F);
-    }
-    s->curl = target(gw, detail, GL_R16F);
-    s->div = target(gw, detail, GL_R16F);
+    for (int k = 0; k < 2; k++) s->map[k] = target(w / MAP_DIV + 1, h / MAP_DIV + 1, GL_RG32F);
+    make_grid(s, detail);
     return s;
 }
 
 void fw_sim_free(FwSim *s) {
     if (!s) return;
-    for (int k = 0; k < 2; k++) { drop(&s->vel[k]); drop(&s->prs[k]); drop(&s->map[k]); }
-    drop(&s->curl);
-    drop(&s->div);
+    drop_grid(s);
+    for (int k = 0; k < 2; k++) drop(&s->map[k]);
     fw_picture_unref(s->now.pic);
     fw_picture_unref(s->old.pic);
     free(s);
@@ -328,7 +355,7 @@ static void pass(Target *t) {
 
 static void swap(Target t[2]) { Target x = t[0]; t[0] = t[1]; t[1] = x; }
 
-void fw_sim_step(FwSim *s, const FwLook *k, const float path[4], float dt) {
+void fw_sim_step(FwSim *s, const FwLook *k, const float strokes[][4], int count, float dt) {
     if (s->fade < 1) {
         s->fade += s->fade_rate * dt;
         if (s->fade >= 1) {
@@ -337,7 +364,8 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float path[4], float dt) {
             s->old.pic = NULL;
         }
     }
-    if (path) { s->moving = 1; s->quiet = 0; }
+    if (count > FW_MAX_STROKES) count = FW_MAX_STROKES;
+    if (count > 0) { s->moving = 1; s->quiet = 0; }
     else s->quiet += dt;
     if (!s->moving) return;
     if (s->quiet > SETTLE * k->heal) {
@@ -345,13 +373,12 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float path[4], float dt) {
         return;
     }
 
-    float mv[2] = { 0, 0 }, seg[4] = { 0 };
-    if (path) {
-        memcpy(seg, path, sizeof seg);
-        mv[0] = (seg[2] - seg[0]) / dt;
-        mv[1] = (seg[3] - seg[1]) / dt;
-        float len = hypotf(mv[0], mv[1]);
-        if (len > MAX_SPEED) { mv[0] *= MAX_SPEED / len; mv[1] *= MAX_SPEED / len; }
+    float mv[FW_MAX_STROKES][2];
+    for (int i = 0; i < count; i++) {
+        mv[i][0] = (strokes[i][2] - strokes[i][0]) / dt;
+        mv[i][1] = (strokes[i][3] - strokes[i][1]) / dt;
+        float len = hypotf(mv[i][0], mv[i][1]);
+        if (len > MAX_SPEED) { mv[i][0] *= MAX_SPEED / len; mv[i][1] *= MAX_SPEED / len; }
     }
     // Damping and healing speed up the longer the fluid is left alone; at
     // SETTLE the remaining displacement is far below one pixel.
@@ -361,9 +388,10 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float path[4], float dt) {
     fw_engine_begin(s->e);
     use(s->e->vel, s, s->vel[0].tex, s->map[0].tex, dt);
     if (s->now.pic) bind(2, s->now.pic->tex);
-    glUniform4fv(U_3, 1, seg);
-    glUniform2fv(U_4, 1, mv);
-    glUniform1f(U_5, path ? k->drag : 0);
+    glUniform1i(U_3, count);
+    glUniform1i(U_4, s->now.pic && s->now.pic->depth);
+    if (count > 0) { glUniform4fv(U_SEG, count, strokes[0]); glUniform2fv(U_MV, count, mv[0]); }
+    glUniform1f(U_5, k->drag);
     glUniform1f(U_6, k->brush);
     glUniform1f(U_7, k->damping + q * fmaxf(k->damping, 2 / k->heal));
     glUniform1f(U_8, s->now.pic ? k->depth : 0);
@@ -389,6 +417,8 @@ void fw_sim_step(FwSim *s, const FwLook *k, const float path[4], float dt) {
     use(s->e->map, s, s->map[0].tex, s->vel[0].tex, dt);
     glUniform1f(U_3, expf(-dt / k->heal * (1 + q)));
     glUniform4fv(U_4, MAX_CLICKS, &s->clicks[0][0]);
+    glUniform1f(U_HOLD, s->now.pic && s->now.pic->depth ? k->depth : 0);
+    glUniform4fv(U_HOLD_XF, 1, s->now.xf);
     pass(&s->map[1]); swap(s->map);
     for (int i = 0; i < MAX_CLICKS; i++)
         if ((s->clicks[i][2] += dt) > CLICK_LIFE) s->clicks[i][3] = 0;

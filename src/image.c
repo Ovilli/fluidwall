@@ -29,3 +29,35 @@ GdkPixbuf *fw_image_load(const char *path, const FwPlacement *a, int max_side, i
     }
     return pb;
 }
+
+int fw_image_depth(const char *path, GdkPixbuf **pb) {
+    char *dir = g_build_filename(g_get_user_data_dir(), "fluidwall", "depth", NULL);
+    GMappedFile *file = g_file_test(dir, G_FILE_TEST_IS_DIR) ? g_mapped_file_new(path, FALSE, NULL) : NULL;
+    GdkPixbuf *raw = NULL;
+    if (file) {   // named after the contents, so that moving or renaming the picture does not matter
+        char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (guchar *)g_mapped_file_get_contents(file),
+                                                g_mapped_file_get_length(file));
+        char *name = g_strconcat(sum, ".png", NULL), *map = g_build_filename(dir, name, NULL);
+        int w, h;
+        if (gdk_pixbuf_get_file_info(map, &w, &h) && (double)w * h < MAX_PIXELS) raw = gdk_pixbuf_new_from_file(map, NULL);
+        g_free(map); g_free(name); g_free(sum);
+        g_mapped_file_unref(file);
+    }
+    g_free(dir);
+    if (!raw) return 0;
+    int w = gdk_pixbuf_get_width(*pb), h = gdk_pixbuf_get_height(*pb);
+    GdkPixbuf *near = gdk_pixbuf_scale_simple(raw, w, h, GDK_INTERP_BILINEAR);
+    GdkPixbuf *out = near ? gdk_pixbuf_add_alpha(*pb, FALSE, 0, 0, 0) : NULL;
+    g_object_unref(raw);
+    if (out) {
+        int sa = gdk_pixbuf_get_rowstride(near), sb = gdk_pixbuf_get_rowstride(out), n = gdk_pixbuf_get_n_channels(near);
+        const guchar *a = gdk_pixbuf_read_pixels(near);
+        guchar *b = gdk_pixbuf_get_pixels(out);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) b[(size_t)y * sb + x * 4 + 3] = a[(size_t)y * sa + x * n];
+        g_object_unref(*pb);
+        *pb = out;
+    }
+    if (near) g_object_unref(near);
+    return out != NULL;
+}

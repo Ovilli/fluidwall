@@ -1,10 +1,13 @@
 #!/usr/bin/python3
 """Settings for the fluid wallpaper. Only edits ~/.config/fluidwall/config.ini;
 the running wallpaper watches that file, so every change shows at once."""
+import importlib.util
+import math
 import os
 import shutil
 import subprocess
 import sys
+import threading
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -12,6 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 CONFIG = os.path.join(GLib.get_user_config_dir(), "fluidwall", "config.ini")
+MIXES = os.path.join(os.path.dirname(CONFIG), "mixes.ini")
 EXTENSION = "fluidwall@ovilli.github.io"
 DESKTOP = os.environ.get("XDG_CURRENT_DESKTOP", "")
 WAYLAND = bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -26,14 +30,40 @@ SLIDERS = [
     ("heal", "Memory", "How long the picture stays stirred", 1, 20, .5),
     ("gloss", "Shine", "Wet highlights, 0 saves some power", 0, 3, .1),
     ("click", "Click ripples", "", 0, 1.5, .05),
-    ("depth", "Bright paint is thicker", "Colours flow at different speeds", 0, 1, .05),
+    ("depth", "Depth", "Near parts hold still, or bright ones without a depth map", 0, 1, .05),
 ]
 FITS = ["auto", "zoom", "fit", "stretch", "center", "tile", "span"]
 
 
+def program(name):
+    beside = os.path.join(HERE, name)
+    return beside if os.access(beside, os.X_OK) else shutil.which(name) or name
+
+
 def daemon():
-    beside = os.path.join(HERE, "fluidwall")
-    return beside if os.access(beside, os.X_OK) else shutil.which("fluidwall") or "fluidwall"
+    return program("fluidwall")
+
+
+def write_mix(values):
+    """A paint mix as one line that can be sent to somebody."""
+    return "fluidwall:" + ",".join(f"{key}={float(values[key]):.3f}" for key, *_ in SLIDERS)
+
+
+def read_mix(text):
+    """The reverse, for text from anywhere: only known sliders, within their limits. None if it is not one."""
+    head, _, rest = (text or "").strip()[:1000].partition(":")
+    found = {}
+    if head == "fluidwall":
+        limits = {key: (low, high) for key, _, _, low, high, _ in SLIDERS}
+        for part in rest.split(","):
+            key, _, value = part.partition("=")
+            try:
+                value = float(value)
+            except ValueError:
+                continue
+            if key in limits and math.isfinite(value):
+                found[key] = max(limits[key][0], min(limits[key][1], value))
+    return found or None
 
 
 def run(*cmd):
@@ -162,9 +192,82 @@ class Window(Adw.PreferencesWindow):
         g.add(self.choice("Kind of paint", self.presets, self.config.get("fluid", "preset", "classic"), self.set_preset))
         for key, *rest in SLIDERS:
             g.add(self.slider("fluid", key, *rest))
+        self.mixes = GLib.KeyFile()
+        try:
+            self.mixes.load_from_file(MIXES, GLib.KeyFileFlags.NONE)
+        except GLib.Error:
+            pass   # none yet
+        self.mix_group = self.group(page, "My mixes", "Keep the sliders under a name, or copy a mix as text to share it.")
+        paste = Gtk.Button(label="Paste", valign=Gtk.Align.CENTER, tooltip_text="Use a mix somebody sent you")
+        paste.connect("clicked", lambda _: self.get_clipboard().read_text_async(None, self.pasted))
+        self.mix_group.set_header_suffix(paste)
+        name = Adw.EntryRow(title="Keep the current mix as", show_apply_button=True)
+        name.connect("apply", self.keep_mix)
+        self.mix_group.add(name)
+        self.mix_rows = {}
+        for title in self.mixes.get_groups()[0]:
+            self.show_mix(title)
         self.show_values()
         self.loading = True
         return page
+
+    def keep_mix(self, entry):
+        # The name becomes a group name of the file
+        name = "".join(c for c in entry.get_text() if c.isprintable() and c not in "[]").strip()[:40]
+        if not name:
+            return
+        self.config.save()
+        self.mixes.set_string(name, "mix", write_mix(self.config.effective()))
+        self.mixes.save_to_file(MIXES)
+        self.show_mix(name)
+        entry.set_text("")
+
+    def show_mix(self, name):
+        if name in self.mix_rows:
+            return
+        row = Adw.ActionRow(title=GLib.markup_escape_text(name))
+
+        def text():
+            try:
+                return self.mixes.get_string(name, "mix")
+            except GLib.Error:
+                return ""
+
+        def copy(_):
+            self.get_clipboard().set(text())
+            self.add_toast(Adw.Toast(title="Copied"))
+
+        def forget(_):
+            self.mixes.remove_group(name)
+            self.mixes.save_to_file(MIXES)
+            self.mix_group.remove(self.mix_rows.pop(name))
+
+        for icon, tip, action in (("user-trash-symbolic", "Delete", forget), ("edit-copy-symbolic", "Copy to share", copy)):
+            b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER, css_classes=["flat"])
+            b.connect("clicked", action)
+            row.add_suffix(b)
+        use = Gtk.Button(label="Use", valign=Gtk.Align.CENTER)
+        use.connect("clicked", lambda _: self.use_mix(text()))
+        row.add_suffix(use)
+        self.mix_rows[name] = row
+        self.mix_group.add(row)
+
+    def pasted(self, clipboard, result):
+        try:
+            text = clipboard.read_text_finish(result)
+        except GLib.Error:
+            text = None   # empty, or a picture
+        ok = self.use_mix(text)
+        self.add_toast(Adw.Toast(title="Give it a name to keep it" if ok else "There is no paint mix in the clipboard"))
+
+    def use_mix(self, text):
+        mix = read_mix(text)
+        for key, value in (mix or {}).items():
+            self.config.set("fluid", key, f"{value:.3f}")
+        if mix:
+            self.config.save()
+            self.show_values()
+        return bool(mix)
 
     def set_running(self, on):
         if not self.switch.set(on):
@@ -186,6 +289,12 @@ class Window(Adw.PreferencesWindow):
         g.add(self.choice("Placement", FITS, self.config.get("picture", "fit", "auto"),
                           lambda v: self.config.set("picture", "fit", v)))
         g.add(self.slider("picture", "fade", "Fade to a new picture", "Seconds", 0, 5, .1, 1))
+        g = self.group(page, "Slideshow", "Shows the pictures of a folder in random order. Only the desktop changes: the lock "
+                                          "screen keeps your wallpaper.")
+        g.add(self.image_row("Folder", "picture", "slideshow"))
+        g.add(self.slider("picture", "interval", "Minutes per picture", "", 1, 240, 1, 0))
+        g = self.group(page, "Depth", "Finds out once per picture what is near and what is far, on this computer.")
+        g.add(self.depth_row())
         monitors = [m.get_connector() for m in Gdk.Display.get_default().get_monitors()]
         monitors = [m for m in monitors if m]
         if len(monitors) > 1:
@@ -194,25 +303,60 @@ class Window(Adw.PreferencesWindow):
                 g.add(self.image_row(name, f"monitor {name}"))
         return page
 
-    def image_row(self, title, group):
+    def depth_row(self):
+        row = Adw.ActionRow(title="Current picture")
+        button = Gtk.Button(label="Find depth", valign=Gtk.Align.CENTER)
+        row.add_suffix(button)
+        if any(importlib.util.find_spec(m) is None for m in ("onnxruntime", "numpy", "PIL")):
+            row.set_subtitle("Install python3-onnxruntime, python3-numpy and python3-pil first")
+            button.set_sensitive(False)
+
+        def finished(ok, message):
+            button.set_sensitive(True)
+            row.set_subtitle(GLib.markup_escape_text("Done" if ok else (message.splitlines() or ["It stopped without a reason"])[-1][:200]))
+            if ok and float(self.values.get("depth", 0)) == 0:   # otherwise nothing would be seen of it
+                self.config.set("fluid", "depth", "1.000")
+                self.config.save()
+                self.show_values()
+
+        def work():
+            try:
+                r = subprocess.run([program("fluidwall-depth")], capture_output=True, text=True, timeout=900)
+                result = r.returncode == 0, r.stderr.strip()
+            except (OSError, subprocess.TimeoutExpired) as e:
+                result = False, str(e)
+            GLib.idle_add(finished, *result)
+
+        def start(_):
+            button.set_sensitive(False)
+            row.set_subtitle("Working. The first time this downloads 27 MB")
+            threading.Thread(target=work, daemon=True).start()
+        button.connect("clicked", start)
+        return row
+
+    def image_row(self, title, group, key="image"):
+        folder = key == "slideshow"
         row = Adw.ActionRow(title=title)
 
         def label():
-            path = self.config.get(group, "image", "auto")
-            text = path if path != "auto" else ("Automatic" if group == "picture" else "Same as all")
+            path = self.config.get(group, key, "auto")
+            text = path if path != "auto" else "Off" if folder else "Automatic" if group == "picture" else "Same as all"
             row.set_subtitle(GLib.markup_escape_text(text))
             reset.set_sensitive(path != "auto")
 
         def chosen(dialog, result):
             try:
-                path = dialog.open_finish(result).get_path()
+                path = (dialog.select_folder_finish if folder else dialog.open_finish)(result).get_path()
             except GLib.Error:
                 return   # cancelled
             if path:
-                self.config.set(group, "image", path)
+                self.config.set(group, key, path)
                 label()
 
         def choose(_):
+            if folder:
+                Gtk.FileDialog(title="Choose a folder").select_folder(self, None, chosen)
+                return
             f = Gtk.FileFilter(name="Images")
             f.add_pixbuf_formats()
             filters = Gio.ListStore.new(Gtk.FileFilter)
@@ -220,10 +364,10 @@ class Window(Adw.PreferencesWindow):
             Gtk.FileDialog(title="Choose a picture", filters=filters).open(self, None, chosen)
 
         def clear(_):
-            self.config.set(group, "image", None)
+            self.config.set(group, key, None)
             label()
 
-        reset = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Back to automatic")
+        reset = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Off" if folder else "Back to automatic")
         reset.connect("clicked", clear)
         pick = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         pick.connect("clicked", choose)
@@ -239,7 +383,12 @@ class Window(Adw.PreferencesWindow):
         g.add(self.toggle("React to music", "", self.values.get("music") == "1",
                           lambda on: self.config.set("music", "enabled", "true" if on else "false")))
         g.add(self.slider("music", "strength", "Strength", "", .1, 4, .1, 1))
-        g = self.group(page, "Power", "Nothing is drawn at all while the paint is at rest.")
+        g = self.group(page, "Idle", "Stirs the paint gently every now and then when nobody touches it. Not on battery.")
+        g.add(self.slider("fluid", "drift", "Drift", "0 is off", 0, 1, .05))
+        g = self.group(page, "Power", "Nothing is drawn at all while the paint is at rest, or on a monitor that a window covers.")
+        g.add(self.toggle("Adapt to the graphics card", "Less detail while it is too busy",
+                          self.values.get("adaptive") == "1",
+                          lambda on: self.config.set("power", "adaptive", "true" if on else "false")))
         g.add(self.slider("power", "fps", "Frames per second", "Plugged in", 15, 144, 1, 0))
         g.add(self.slider("power", "fps-battery", "On battery", "Frames per second", 10, 144, 1, 0))
         g.add(self.slider("fluid", "detail", "Detail", "Finer swirls need more graphics power", 48, 256, 8, 0))

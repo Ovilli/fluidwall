@@ -47,11 +47,19 @@ static double diff(const unsigned char *a, const unsigned char *b) {
     return s / (W * H * 3);
 }
 
+// ...of the left (0) or right (1) half only
+static double half(const unsigned char *a, const unsigned char *b, int right) {
+    double s = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = right * W / 2 * 3; x < (right + 1) * W / 2 * 3; x++) s += abs(a[y * W * 3 + x] - b[y * W * 3 + x]);
+    return s / (W * H * 3 / 2);
+}
+
 static void stir(const FwLook *k, int steps) {
     float px = 0, py = 0, dt = 1.f / 60;
     for (int i = 0; i < steps; i++) {
         float t = i * dt, x = (float)W / H * (.5f + .33f * sinf(t * 2.1f)), y = .5f + .3f * sinf(t * 4.7f);
-        fw_sim_step(sim, k, i ? (float[4]){ px, py, x, y } : NULL, dt);
+        fw_sim_step(sim, k, (float[1][4]){ { px, py, x, y } }, i > 0, dt);
         px = x; py = y;
     }
 }
@@ -62,7 +70,7 @@ static double settle(const FwLook *k) {
     double last = 0;
     while (fw_sim_moving(sim)) {
         if (fw_sim_quiet(sim) > 2.9f * k->heal) { free(before); before = grab(k, NULL); }
-        fw_sim_step(sim, k, NULL, 1.f / 30);
+        fw_sim_step(sim, k, NULL, 0, 1.f / 30);
         if (!fw_sim_moving(sim)) { unsigned char *after = grab(k, NULL); last = diff(before, after); free(after); }
     }
     free(before);
@@ -94,7 +102,7 @@ int fw_selftest(const char *out_dir) {
     GdkPixbuf *pb = fw_image_load(path, &at, 8192, &fw, &fh, &err);
     if (!pb) { puts(err->message); return 1; }
     FwPicture *pic = fw_picture_new(gdk_pixbuf_read_pixels(pb), gdk_pixbuf_get_width(pb), gdk_pixbuf_get_height(pb),
-                                    gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), fw, fh);
+                                    gdk_pixbuf_get_rowstride(pb), gdk_pixbuf_get_n_channels(pb), fw, fh, 0);
     unsigned char *rest = NULL;
     for (int i = 0; fw_config_preset(i); i++) {
         const char *name = fw_config_preset(i);
@@ -125,18 +133,68 @@ int fw_selftest(const char *out_dir) {
         free(a); free(b);
         if (!i) {
             fw_sim_click(sim, .9f, .5f, c->look.click);
-            for (int k = 0; k < 24; k++) fw_sim_step(sim, &c->look, NULL, 1.f / 60);
+            for (int k = 0; k < 24; k++) fw_sim_step(sim, &c->look, NULL, 0, 1.f / 60);
             a = grab(&c->look, "click");
             check(diff(rest, a) > .1, "click ripples", diff(rest, a));
             settle(&c->look);
             free(a);
             // garbage in must not stay in
-            fw_sim_step(sim, &c->look, (float[4]){ NAN, 0, INFINITY, 1 }, 1.f / 60);
+            fw_sim_step(sim, &c->look, (float[1][4]){ { NAN, 0, INFINITY, 1 } }, 1, 1.f / 60);
             stir(&c->look, 30);
             settle(&c->look);
             a = grab(&c->look, NULL);
             check(diff(rest, a) == 0, "survives invalid input", diff(rest, a));
             free(a);
+            // several fingers stir in several places
+            unsigned char *one, *two;
+            for (int n = 1; n <= 2; n++) {
+                for (int f = 0; f < 20; f++) {
+                    float y = .3f + f * .02f;
+                    fw_sim_step(sim, &c->look, (float[2][4]){ { .4f, y, .4f, y + .02f }, { 1.4f, y, 1.4f, y + .02f } }, n, 1.f / 60);
+                }
+                if (n == 1) one = grab(&c->look, NULL); else two = grab(&c->look, "fingers");
+                fw_sim_reset(sim);
+            }
+            check(half(rest, one, 1) < .05 && half(rest, two, 1) > 1 && half(rest, two, 0) > 1, "two fingers", half(rest, two, 1));
+            free(one); free(two);
+            // a depth map: near on the left holds still, far on the right flows
+            GdkPixbuf *deep = gdk_pixbuf_add_alpha(pb, FALSE, 0, 0, 0);
+            guchar *dp = gdk_pixbuf_get_pixels(deep);
+            int dw = gdk_pixbuf_get_width(deep), dh = gdk_pixbuf_get_height(deep), ds = gdk_pixbuf_get_rowstride(deep);
+            for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) dp[(size_t)y * ds + x * 4 + 3] = x < dw / 2 ? 255 : 0;
+            FwPicture *dpic = fw_picture_new(dp, dw, dh, ds, 4, fw, fh, 1);
+            FwLook thick = c->look;
+            thick.depth = 1;
+            double moved[2];
+            for (int n = 0; n < 2; n++) {
+                fw_sim_show(sim, n ? dpic : pic, &at, 0);
+                FwLook *k = n ? &thick : &c->look;
+                for (int f = 0; f < 20; f++) {
+                    float y = .3f + f * .02f;
+                    fw_sim_step(sim, k, (float[2][4]){ { .4f, y, .4f, y + .02f }, { 1.4f, y, 1.4f, y + .02f } }, 2, 1.f / 60);
+                }
+                for (int f = 0; f < 30; f++) fw_sim_step(sim, k, NULL, 0, 1.f / 60);
+                a = grab(k, n ? "depth" : NULL);
+                moved[n] = half(rest, a, 0) / half(rest, a, 1);
+                free(a);
+                fw_sim_reset(sim);
+            }
+            check(moved[1] < .6 * moved[0], "near holds still, far flows", moved[1] / moved[0]);
+            fw_picture_unref(dpic);
+            g_object_unref(deep);
+            fw_sim_show(sim, pic, &at, 0);
+            // changing the detail while it flows must not show
+            stir(&c->look, 60);
+            a = grab(&c->look, NULL);
+            fw_sim_detail(sim, 48);
+            b = grab(&c->look, NULL);
+            check(diff(a, b) == 0, "detail changes unnoticed", diff(a, b));
+            free(a); free(b);
+            stir(&c->look, 60);
+            fw_sim_detail(sim, c->detail);
+            settle(&c->look);
+            b = grab(&c->look, NULL);
+            check(diff(rest, b) == 0, "and still heals", diff(rest, b));
             static const char *fits[] = { "zoom", "fit", "stretch", "center", "tile", "span" };
             for (int f = 0; f < 6; f++) {
                 FwPlacement p = { .fit = f, .canvas_w = W, .canvas_h = H, .background = { 1, 0, 1 } };
@@ -149,7 +207,7 @@ int fw_selftest(const char *out_dir) {
             }
             fw_sim_show(sim, pic, &at, .5f);
             int frames = 0;
-            while (fw_sim_moving(sim) && frames < 100) { fw_sim_step(sim, &c->look, NULL, 1.f / 60); frames++; }
+            while (fw_sim_moving(sim) && frames < 100) { fw_sim_step(sim, &c->look, NULL, 0, 1.f / 60); frames++; }
             a = grab(&c->look, NULL);
             check(frames > 28 && frames < 33 && diff(rest, a) == 0, "fade ends", frames);
             free(a);

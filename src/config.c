@@ -80,6 +80,11 @@ FwConfig *fw_config_load(const char *path) {
     c->detail = (int)number(f, "fluid", "detail", p->detail, 32, 256);
     c->fps = (int)number(f, "power", "fps", p->fps, 10, 240);
     c->fps_battery = (int)number(f, "power", "fps-battery", MIN(30, c->fps), 5, 240);
+    c->adaptive = !g_key_file_has_key(f, "power", "adaptive", NULL) || g_key_file_get_boolean(f, "power", "adaptive", NULL);
+    c->drift = number(f, "fluid", "drift", 0, 0, 1);
+    c->interval = (int)number(f, "picture", "interval", 30, 1, 10080);
+    c->slideshow = image_path(text(f, "picture", "slideshow", ""));
+    if (!*c->slideshow) { g_free(c->slideshow); c->slideshow = NULL; }
     c->fade = number(f, "picture", "fade", .8f, 0, 10);
     c->image = image_path(text(f, "picture", "image", "auto"));
     c->fit = text(f, "picture", "fit", "auto");
@@ -103,6 +108,7 @@ void fw_config_free(FwConfig *c) {
     if (!c) return;
     g_free(c->image);
     g_free(c->fit);
+    g_free(c->slideshow);
     g_hash_table_destroy(c->monitors);
     g_free(c);
 }
@@ -123,6 +129,8 @@ void fw_config_print(const FwConfig *c) {
     char v[G_ASCII_DTOSTR_BUF_SIZE];
     g_print("detail=%d\nfps=%d\nfps-battery=%d\n", c->detail, c->fps, c->fps_battery);
     g_print("fade=%s\n", g_ascii_formatd(v, sizeof v, "%.3f", c->fade));
+    g_print("drift=%s\n", g_ascii_formatd(v, sizeof v, "%.3f", c->drift));
+    g_print("adaptive=%d\nslideshow=%s\ninterval=%d\n", c->adaptive, c->slideshow ? c->slideshow : "", c->interval);
     g_print("music=%d\nstrength=%s\n", c->music, g_ascii_formatd(v, sizeof v, "%.3f", c->music_level));
     g_print("image=%s\nfit=%s\npresets=", c->image, c->fit);
     for (size_t i = 0; i < G_N_ELEMENTS(presets); i++) g_print("%s%s", i ? "," : "", presets[i].name);

@@ -1,3 +1,14 @@
+fluidwall (2.1.0-1) unstable; urgency=medium
+
+  * Depth maps: near things stand still while the background flows.
+  * Touchscreens with several fingers on Wayland, idle drift, slideshow, and
+    paint mixes to keep and share.
+  * Draw nothing on monitors that a window covers; less detail while the
+    graphics card is too busy.
+  * Do not lose mouse movement while the compositor is busy.
+
+ -- ovilli <ovilli@users.noreply.github.com>  Thu, 31 Dec 2026 15:30:00 +0000
+
 fluidwall (2.0.0-1) unstable; urgency=medium
 
   * First packaged release.

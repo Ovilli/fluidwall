@@ -1,7 +1,7 @@
 # Maintainer: ovilli
 pkgbase=fluidwall
 pkgname=(fluidwall fluidwall-plasma)
-pkgver=2.0.0
+pkgver=2.1.0
 pkgrel=1
 pkgdesc='Interactive fluid wallpaper'
 arch=(x86_64 aarch64)
@@ -25,7 +25,8 @@ check() {
 
 package_fluidwall() {
   depends=(libepoxy gdk-pixbuf2 libx11 libxi libxrandr libxext wayland libpulse glib2)
-  optdepends=('python-gobject: settings app' 'gtk4: settings app' 'libadwaita: settings app')
+  optdepends=('python-gobject: settings app' 'gtk4: settings app' 'libadwaita: settings app'
+              'python-onnxruntime: depth maps' 'python-numpy: depth maps' 'python-pillow: depth maps')
   meson install -C build --destdir "$pkgdir"
   install -Dm644 $pkgbase-$pkgver/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }

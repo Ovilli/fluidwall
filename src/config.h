@@ -12,6 +12,10 @@ typedef struct {
     float fade;              // seconds to fade to a new wallpaper
     int music;
     float music_level;
+    float drift;             // stirs itself now and then, 0 = never
+    int adaptive;            // less detail if the graphics card cannot keep up
+    char *slideshow;         // folder, or NULL
+    int interval;            // minutes per picture
     char *image, *fit;       // "auto" follows the desktop's own wallpaper setting
     GHashTable *monitors;    // output name -> image
 } FwConfig;

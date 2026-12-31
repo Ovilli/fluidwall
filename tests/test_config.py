@@ -30,4 +30,7 @@ for junk in ("no groups here", b"\xff\xfe\x00\x01" * 100, "[fluid\nbrush=1", "=\
     assert show(junk)[0] == base, junk
 assert show("[picture]\nimage=~/a b.png\n")[0]["image"] == os.path.expanduser("~/a b.png")
 assert show("[picture]\nimage=file:///tmp/a%20b.png\n")[0]["image"] == "/tmp/a b.png"
+v = show("[fluid]\ndrift=7\n[power]\nadaptive=false\n[picture]\nslideshow=~/pics\ninterval=0\n")[0]
+assert (v["drift"], v["adaptive"], v["slideshow"], v["interval"]) == ("1.000", "0", os.path.expanduser("~/pics"), "1"), v
+assert (base["drift"], base["adaptive"], base["slideshow"]) == ("0.000", "1", ""), base
 print("ok")

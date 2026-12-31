@@ -12,6 +12,7 @@ Rules-Requires-Root: no
 Package: fluidwall
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
+Suggests: python3-onnxruntime, python3-numpy, python3-pil
 Description: interactive fluid wallpaper
  Turns your wallpaper into paint that flows when the mouse passes over the
  desktop or clicks on it, and then slowly becomes the picture again. It draws

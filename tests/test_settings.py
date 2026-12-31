@@ -28,6 +28,17 @@ def check(self):
     assert abs(w.scales["damping"].get_value() - float(seen["damping"])) < .06
     w.set_preset("classic")
     assert w.config.effective()["damping"] != seen["damping"]
+    w.scales["swirl"].set_value(9)
+    entry = type("Entry", (), {"get_text": lambda s: " my [mix]\n", "set_text": lambda s, t: None})()
+    w.keep_mix(entry)
+    w.set_preset("calm")
+    assert list(w.mix_rows) == ["my mix"] and w.use_mix(w.mixes.get_string("my mix", "mix"))
+    assert float(w.config.effective()["swirl"]) == 9
+    before = open(app.CONFIG).read()
+    for junk in (None, "", "hello", "fluidwall:", "fluidwall:x=1", "fluidwall:brush=nan", "fluidwall:image=/etc/passwd"):
+        assert not w.use_mix(junk), junk
+    assert open(app.CONFIG).read() == before
+    assert app.read_mix(" fluidwall:brush=99,heal=2,preset=x\n") == {"brush": .15, "heal": 2}
     print("ok")
     self.quit()
 

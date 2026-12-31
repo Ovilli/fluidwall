@@ -35,6 +35,11 @@ ok "click ripples" '[ $(differ c0.png c1.png) -gt 20 ]'
 js 'const t=imports.gi.GLib.get_monotonic_time(); global.vp.notify_button(t,3,1); global.vp.notify_button(t+1000,3,0); 1' >/dev/null; sleep 1
 ok "right click opens the desktop menu" 'is "Main.layoutManager._bgManagers[0].backgroundActor._backgroundMenu.isOpen"'
 js 'Main.layoutManager._bgManagers[0].backgroundActor._backgroundMenu.close(); 1' >/dev/null
+js 'global.vt = global.stage.context.get_backend().get_default_seat().create_virtual_device(imports.gi.Clutter.InputDeviceType.TOUCHSCREEN_DEVICE); 1' | grep '^(false'
+until_true 400 resting; move 5 600; sleep .5; shot t0
+js 'let i=0; const now=()=>imports.gi.GLib.get_monotonic_time(); global.vt.notify_touch_down(now(),0,300,200); global.vt.notify_touch_down(now(),1,900,200); imports.gi.GLib.timeout_add(0,16,()=>{ i++; for (const s of [0,1]) { if (i<30) global.vt.notify_touch_motion(now(),s,300+600*s,200+i*9); else global.vt.notify_touch_up(now(),s); } return i<30; }); 1' >/dev/null
+sleep 1; shot t1; for s in t0 t1; do ffmpeg -v error -y -i $s.png -vf crop=iw/2:ih:0:0 $s-l.png; ffmpeg -v error -y -i $s.png -vf crop=iw/2:ih:iw/2:0 $s-r.png; done
+ok "two fingers stir, left" '[ $(differ t0-l.png t1-l.png) -gt 50 ]'; ok "and right" '[ $(differ t0-r.png t1-r.png) -gt 50 ]'
 kill $P; ok "renderer dies: started again" 'until_true 100 "[ \$(grep -c shows log) -ge 2 ]"'; sleep 2; P=$(pgrep -f "^$BIN" | head -1)
 gsettings set org.gnome.shell enabled-extensions "[]"; ok "disabled: renderer stops" 'until_true 50 "! alive"'
 gsettings set org.gnome.shell enabled-extensions "['$U']"; sleep 5; P=$(pgrep -f "^$BIN" | head -1); ok "enabled again" '[ -n "$P" ] && alive'

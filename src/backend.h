@@ -42,6 +42,7 @@ FwOutput *fw_add_output(const char *name, int x, int y, int lw, int lh, int w, i
 extern FwOutput *fw_outputs[];
 extern int fw_output_count;
 void fw_wake(void);                        // input arrived or a frame can be drawn
+void fw_finger(int id, FwOutput *o, float x, float y);   // touch: down or moved there; o NULL: lifted
 void fw_repaint(FwOutput *o);              // contents were lost
 void fw_resized(FwOutput *o);              // o->w/h changed
 void fw_start_over(const char *why);       // layout changed; happens when not dormant

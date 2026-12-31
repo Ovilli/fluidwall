@@ -15,7 +15,7 @@ export default class FluidWallpaper extends Extension {
     enable() {
         if (Meta.is_wayland_compositor?.() === false)   // gone in GNOME 51, which is always Wayland
             return;
-        this._windows = new Map();
+        this._fingers = new Set();
         this._failures = 0;
         global.display.connectObject('window-created', (_d, w) => this._adopt(w), this);
         global.stage.connectObject('captured-event', (_s, e) => this._event(e), this);
@@ -31,7 +31,7 @@ export default class FluidWallpaper extends Extension {
             GLib.source_remove(this._timer);
         this._timer = 0;
         this._stop();
-        this._windows = null;
+        this._fingers = null;
     }
 
     _later(ms) {
@@ -92,7 +92,6 @@ export default class FluidWallpaper extends Extension {
     _stop() {
         const process = this._process;
         this._process = this._client = this._stdin = null;
-        this._windows?.clear();
         process?.send_signal(15);
     }
 
@@ -125,6 +124,8 @@ export default class FluidWallpaper extends Extension {
     // background underneath is the bare desktop.
     _event(event) {
         const type = event.type();
+        if (type >= Clutter.EventType.TOUCH_BEGIN && type <= Clutter.EventType.TOUCH_CANCEL)
+            return this._touch(event, type);
         if (type !== Clutter.EventType.MOTION && type !== Clutter.EventType.BUTTON_PRESS)
             return Clutter.EVENT_PROPAGATE;
         const [x, y] = event.get_coords();
@@ -137,6 +138,26 @@ export default class FluidWallpaper extends Extension {
         else if (this._over)
             this._send('l\n');
         this._over = over;
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    // A finger that goes down on the bare desktop is followed until it is lifted.
+    _touch(event, type) {
+        const slot = event.get_event_sequence().get_slot();
+        const [x, y] = event.get_coords();
+        const monitors = Main.layoutManager.monitors;
+        if (type === Clutter.EventType.TOUCH_BEGIN && !Main.overview.visible && !Main.modalCount &&
+            Main.layoutManager._backgroundGroup.contains(global.stage.get_event_actor(event)))
+            this._fingers.add(slot);
+        if (!this._fingers.has(slot))
+            return Clutter.EVENT_PROPAGATE;
+        const i = monitors.findIndex(m => x >= m.x && y >= m.y && x < m.x + m.width && y < m.y + m.height);
+        if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL) {
+            this._fingers.delete(slot);
+            this._send(`e ${slot}\n`);
+        } else if (i >= 0) {
+            this._send(`t ${slot} ${i} ${x - monitors[i].x} ${y - monitors[i].y}\n`);
+        }
         return Clutter.EVENT_PROPAGATE;
     }
 

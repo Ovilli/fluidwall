@@ -3,5 +3,5 @@
   "name": "Fluid Wallpaper",
   "description": "Shows the fluidwall interactive wallpaper on GNOME Wayland. Needs the fluidwall program. On X11 it does nothing: there the fluidwall user service is used.",
   "shell-version": ["48", "49", "50", "51"],
-  "version-name": "2.0.0"
+  "version-name": "2.1.0"
 }

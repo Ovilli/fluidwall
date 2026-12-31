@@ -1,0 +1,120 @@
+#!/usr/bin/python3
+"""Works out which parts of a picture are near, so that they flow differently.
+
+    fluidwall-depth [PICTURE...]     default: the current wallpaper
+    fluidwall-depth --remove [PICTURE...]
+
+Runs once per picture, on this computer. The first time it downloads the model
+Depth Anything V2 Small (27 MB, Apache-2.0). Needs python3-onnxruntime,
+python3-numpy and python3-pil (Pillow)."""
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+MODEL = ("https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/"
+         "4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_quantized.onnx")
+MODEL_SHA256 = "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d"
+SIDE = 518          # what the model was trained on; both sides must be multiples of 14
+MAX_PIXELS = 100e6  # as in fluidwall
+
+
+def folder(variable, fallback, *rest):
+    return os.path.join(os.environ.get(variable) or os.path.expanduser(fallback), "fluidwall", *rest)
+
+
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def write(path, fill):
+    """fill(file) into a temporary file that then takes its place, whole or not at all."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            fill(f)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def model():
+    path = os.environ.get("FLUIDWALL_DEPTH_MODEL") or folder("XDG_CACHE_HOME", "~/.cache", "depth-anything-v2-small.onnx")
+    if os.path.exists(path) and sha256(path) == MODEL_SHA256:
+        return path
+    print("downloading the model (27 MB, only this once)", flush=True)
+
+    def fill(f):
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(MODEL, timeout=30) as r:
+            while block := r.read(1 << 20):
+                digest.update(block)
+                f.write(block)
+        if digest.hexdigest() != MODEL_SHA256:
+            raise RuntimeError("the downloaded model is not the expected file")
+    write(path, fill)
+    return path
+
+
+def depth(session, picture):
+    import numpy
+    from PIL import Image, ImageOps
+    Image.MAX_IMAGE_PIXELS = int(MAX_PIXELS)
+    image = ImageOps.exif_transpose(Image.open(picture)).convert("RGB")
+    scale = SIDE / min(image.size)
+    size = [min(1540, max(14, round(s * scale / 14) * 14)) for s in image.size]
+    x = numpy.asarray(image.resize(size, Image.BICUBIC), numpy.float32) / 255
+    x = (x - (.485, .456, .406)) / (.229, .224, .225)
+    x = x.transpose(2, 0, 1)[None].astype(numpy.float32)
+    near = numpy.squeeze(session.run(None, {session.get_inputs()[0].name: x})[0])
+    low, high = numpy.percentile(near, (2, 98))
+    return Image.fromarray((numpy.clip((near - low) / max(high - low, 1e-6), 0, 1) * 255).astype(numpy.uint8))
+
+
+def current():
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fluidwall")
+    out = subprocess.run([here if os.path.exists(here) else "fluidwall", "--show-config"],
+                         capture_output=True, text=True, check=True).stdout
+    return [line[8:] for line in out.splitlines() if line.startswith("showing=") and line[8:]]
+
+
+def main(args):
+    if "-h" in args or "--help" in args:
+        print(__doc__)
+        return 0
+    remove = "--remove" in args
+    pictures = [a for a in args if a != "--remove"] or current()
+    if not pictures:
+        print("no wallpaper is set", file=sys.stderr)
+        return 1
+    session = None
+    for picture in pictures:
+        target = folder("XDG_DATA_HOME", "~/.local/share", "depth", sha256(picture) + ".png")
+        if remove:
+            if os.path.exists(target):
+                os.unlink(target)
+        elif not os.path.exists(target):
+            if session is None:
+                import onnxruntime
+                options = onnxruntime.SessionOptions()
+                options.log_severity_level = 3
+                session = onnxruntime.InferenceSession(model(), options, providers=["CPUExecutionProvider"])
+            result = depth(session, picture)
+            write(target, lambda f: result.save(f, "PNG"))
+        print(f"{picture}: {'removed' if remove else 'done'}")
+    subprocess.run(["pkill", "-HUP", "-u", str(os.getuid()), "-x", "fluidwall"], check=False)   # look again
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except ImportError as e:
+        sys.exit(f"{e.name} is missing. On Debian: sudo apt install python3-onnxruntime python3-numpy python3-pil")
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as e:
+        sys.exit(f"fluidwall-depth: {e}")

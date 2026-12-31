@@ -9,8 +9,9 @@ ripples when you click, and slowly becomes the picture again.
 
 *Written by an AI, see [AI disclosure](#ai-disclosure).*
 
-It draws nothing at all while nothing moves, and it goes to sleep while the
-screen is locked.
+It draws nothing at all while nothing moves or while a window covers the
+monitor, uses less detail if the graphics card is too busy, and goes to sleep
+while the screen is locked.
 
 ## Where it works
 
@@ -62,14 +63,18 @@ Open **Fluid Wallpaper** from the applications, or edit
     [fluid]
     preset=classic     # calm, wild, water, honey, ink, lava, battery
     brush=0.055        # any slider of the settings app overrides the preset
+    drift=0            # above 0, up to 1: stirs itself gently now and then
 
     [picture]
     image=auto         # follow the desktop's wallpaper, or a file
     fit=auto           # zoom, fit, stretch, center, tile, span
+    slideshow=~/Pictures/Wallpapers    # a folder, in random order
+    interval=30        # minutes per picture
 
     [power]
     fps=60
     fps-battery=30
+    adaptive=true      # less detail while the graphics card is too busy
 
     [music]
     enabled=false      # stir to the beat of what is playing; never uses the microphone
@@ -78,6 +83,22 @@ Open **Fluid Wallpaper** from the applications, or edit
     image=/path/to/another.jpg
 
 `fluidwall --show-config` prints what is in effect.
+
+**Paint mixes:** the settings app keeps your own mixes and copies them as one line
+of text, so you can send them to somebody, who presses *Paste*.
+
+**Depth:** *Find depth* on the Picture page, or `fluidwall-depth`, works out what is
+near and what is far. Near things then stand still while the background flows past
+them. It suits scenes, not abstract pictures. It runs once per picture on your own
+computer, needs `python3-onnxruntime python3-numpy python3-pil`, and downloads the
+model [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+(27 MB, Apache-2.0) the first time.
+
+**Touch and pen:** several fingers stir at once on Wayland. On X11 the first finger
+and pens act as the mouse. Only GNOME's part is tested, with simulated fingers.
+
+On KDE Plasma, drift, slideshow, music, touch, adaptive detail and the pause behind
+windows are not available; the paint, the picture and depth maps are.
 
 ## Remove
 

@@ -164,18 +164,37 @@ static void current(FwOutput *o) { glXMakeCurrent(dpy, WIN(o), ctx); }
 static void present(FwOutput *o) { glXSwapBuffers(dpy, WIN(o)); }
 static int ready(FwOutput *o) { (void)o; return 1; }
 
-// Is a fullscreen window in front? (Good enough to stop music ripples.)
+// Does one window hide the whole monitor (apart from panels)? ponytail: tiled
+// windows that only cover it together are not noticed.
 static int covered(FwOutput *o) {
-    long w = 0, states[16];
-    if (!property(root, "_NET_ACTIVE_WINDOW", XA_WINDOW, &w, 1) || !w) return 0;
-    unsigned long n = property(w, "_NET_WM_STATE", XA_ATOM, states, 16);
-    for (unsigned long i = 0; i < n; i++)
-        if ((Atom)states[i] == atom("_NET_WM_STATE_FULLSCREEN")) {
-            int x = 0, y = 0;
-            Window child;
-            XTranslateCoordinates(dpy, w, root, 0, 0, &x, &y, &child);
-            return x >= o->x && x < o->x + o->w && y >= o->y && y < o->y + o->h;
+    long win[256], here = -1, area[4], v[16];
+    unsigned long n = property(root, "_NET_CLIENT_LIST_STACKING", XA_WINDOW, win, 256);
+    int panels = property(root, "_NET_WORKAREA", XA_CARDINAL, area, 4) == 4;
+    property(root, "_NET_CURRENT_DESKTOP", XA_CARDINAL, &here, 1);
+    while (n--) {
+        XWindowAttributes wa;
+        int x, y, hidden = 0, full = 0;
+        Window child;
+        if (!XGetWindowAttributes(dpy, win[n], &wa) || wa.map_state != IsViewable ||
+            !XTranslateCoordinates(dpy, win[n], root, 0, 0, &x, &y, &child)) continue;
+        int x1 = x + wa.width, y1 = y + wa.height;
+        if (wa.width < o->w / 2 || wa.height < o->h / 2) continue;
+        if (property(win[n], "_NET_FRAME_EXTENTS", XA_CARDINAL, v, 4) == 4) { x -= v[0]; x1 += v[1]; y -= v[2]; y1 += v[3]; }
+        if (property(win[n], "_NET_WM_WINDOW_TYPE", XA_ATOM, v, 1) && (Atom)v[0] == atom("_NET_WM_WINDOW_TYPE_DESKTOP")) continue;
+        if (property(win[n], "_NET_WM_DESKTOP", XA_CARDINAL, v, 1) && here >= 0 && v[0] != here && (v[0] & 0xffffffff) != 0xffffffff) continue;
+        unsigned long states = property(win[n], "_NET_WM_STATE", XA_ATOM, v, 16);
+        for (unsigned long i = 0; i < states; i++) {
+            hidden |= (Atom)v[i] == atom("_NET_WM_STATE_HIDDEN");
+            full |= (Atom)v[i] == atom("_NET_WM_STATE_FULLSCREEN");
         }
+        if (hidden) continue;
+        int l = o->x, t = o->y, r = o->x + o->w, b = o->y + o->h;
+        if (!full && panels) {
+            l = MAX(l, (int)area[0]); t = MAX(t, (int)area[1]);
+            r = MIN(r, (int)(area[0] + area[2])); b = MIN(b, (int)(area[1] + area[3]));
+        }
+        if (l < r && t < b && x <= l && y <= t && x1 >= r && y1 >= b) return 1;
+    }
     return 0;
 }
 

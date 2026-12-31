@@ -46,6 +46,7 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct wl_seat *seat;
 static struct wl_pointer *mouse;
+static struct wl_touch *touch;
 static struct xdg_wm_base *wm;
 static struct zwlr_layer_shell_v1 *layers;
 static struct wp_viewporter *viewporter;
@@ -287,6 +288,33 @@ static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_f
 static const struct wl_pointer_listener pointer_events = { .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion,
                                                            .button = ptr_button, .axis = ptr_axis };
 
+// ---- touch ----------------------------------------------------------------
+static FwOutput *touched[16];   // where each finger went down
+static void finger(int id, double x, double y) {
+    FwOutput *o = id >= 0 && id < 16 ? touched[id] : NULL;
+    if (o) fw_finger(id, o, (float)(x / o->lh), (float)(1 - y / o->lh));
+}
+static void touch_down(void *d, struct wl_touch *t, uint32_t serial, uint32_t ms, struct wl_surface *w, int32_t id,
+                       wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t; (void)serial; (void)ms;
+    Surface *s = w ? wl_surface_get_user_data(w) : NULL;
+    if (s && id >= 0 && id < 16) touched[id] = s->o;
+    finger(id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static void touch_up(void *d, struct wl_touch *t, uint32_t serial, uint32_t ms, int32_t id) {
+    (void)d; (void)t; (void)serial; (void)ms;
+    if (id >= 0 && id < 16) touched[id] = NULL;
+    fw_finger(id, NULL, 0, 0);
+}
+static void touch_motion(void *d, struct wl_touch *t, uint32_t ms, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t; (void)ms;
+    finger(id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static void touch_frame(void *d, struct wl_touch *t) { (void)d; (void)t; }
+static void touch_cancel(void *d, struct wl_touch *t) { for (int i = 0; i < 16; i++) touch_up(d, t, 0, 0, i); }
+static const struct wl_touch_listener touch_events = { .down = touch_down, .up = touch_up, .motion = touch_motion,
+                                                       .frame = touch_frame, .cancel = touch_cancel };
+
 static uint32_t seat_caps;
 static int listening;
 static void update_mouse(void) {
@@ -298,6 +326,15 @@ static void update_mouse(void) {
         wl_pointer_destroy(mouse);
         mouse = NULL;
         under = NULL;
+    }
+    want = listening && (seat_caps & WL_SEAT_CAPABILITY_TOUCH) && !gnome;
+    if (want && !touch) {
+        touch = wl_seat_get_touch(seat);
+        wl_touch_add_listener(touch, &touch_events, NULL);
+    } else if (!want && touch) {
+        touch_cancel(NULL, touch);
+        wl_touch_destroy(touch);
+        touch = NULL;
     }
     wl_display_flush(dpy);
 }
@@ -317,7 +354,8 @@ static void pointer(FwPointer *p) {
     state.over = NULL;
 }
 
-// From the GNOME extension: "m index x y", "c index x y" or "l" (left the wallpaper)
+// From the GNOME extension: "m index x y", "c index x y" or "l" (left the wallpaper);
+// for touch "t finger index x y" and "e finger" (lifted).
 static gboolean on_stdin(gint fd, GIOCondition c, gpointer u) {
     (void)c; (void)u;
     static char buf[4096];
@@ -333,6 +371,14 @@ static gboolean on_stdin(gint fd, GIOCondition c, gpointer u) {
         double x, y;
         char kind;
         if (!listening) continue;
+        int id;
+        if (sscanf(line, "t %d %d %lf %lf", &id, &i, &x, &y) == 4) {
+            for (int k = 0; k < fw_output_count; k++)
+                if (((Surface *)fw_outputs[k]->window)->index == i && id >= 0 && id < 16) touched[id] = fw_outputs[k];
+            finger(id, x, y);
+            continue;
+        }
+        if (sscanf(line, "e %d", &id) == 1) { touch_up(NULL, NULL, 0, 0, id); continue; }
         under = NULL;
         if (sscanf(line, "%c %d %lf %lf", &kind, &i, &x, &y) == 4)
             for (int k = 0; k < fw_output_count; k++)
