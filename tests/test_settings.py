@@ -90,6 +90,10 @@ def check(self):
     assert paint_of("a") == ("honey", 7) and paint_of("b")[0] == "glass" and w.remembered.get_visible()
     w.forget_paints(None)
     assert paint_of("a")[0] == paint_of("b")[0] == "glass" and not w.remembered.get_visible()
+    w.set_preset("classic"); assert not w.changed.get_sensitive()
+    w.scales["reach"].set_value(.23); assert w.changed.get_subtitle() == "Changed: Reach"
+    w.changed.get_activatable_widget().emit("clicked")
+    assert w.scales["reach"].get_value() == 1 and not w.changed.get_sensitive() and "reach=" not in open(app.CONFIG).read()
     w.set_preset("classic"); w.set_suit(True); assert w.scales["reach"].get_value() == 0
     w.set_suit(False); assert w.scales["reach"].get_value() == 1
     w.set_preset("wild"); w.config.set("music", "enabled", "true"); w.config.save()

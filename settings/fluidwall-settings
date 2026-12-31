@@ -211,6 +211,7 @@ class Window(Adw.PreferencesWindow):
         self.values = self.config.effective()
         kind = self.config.get(self.paint_source(), "preset", "classic")
         self.kind.set_selected(self.presets.index(kind) if kind in self.presets else 0)
+        self.show_changed()
         own = self.own_paints()
         self.remembered.set_visible(bool(own))
         self.remembered.set_subtitle(f"{len(own)} so far. Other pictures use what you chose last")
@@ -218,6 +219,11 @@ class Window(Adw.PreferencesWindow):
             if key in self.values:
                 scale.set_value(float(self.values[key]))
         self.loading = before
+
+    def show_changed(self):
+        names = [title for key, title, *_ in SLIDERS if self.config.get(self.paint_source(), key, None) is not None]
+        self.changed.set_sensitive(bool(names))
+        self.changed.set_subtitle("Changed: " + ", ".join(names) if names else "All sliders are as this kind of paint comes")
 
     def own_paints(self):
         return [g for g in self.config.file.get_groups()[0] if g.startswith("paint ")]
@@ -239,6 +245,7 @@ class Window(Adw.PreferencesWindow):
         for group in (self.paint_group(), "fluid"):
             for key, value in values.items():
                 self.config.set(group, key, value)
+        self.show_changed()
 
     def forget_paints(self, _):
         for group in self.own_paints():
@@ -257,6 +264,13 @@ class Window(Adw.PreferencesWindow):
             g.add(self.slider("fluid", key, *rest))
         g.add(self.toggle("Suit the reach to each picture", "Drawings, photos and faces only bend, abstract pictures flow freely",
                           self.values.get("suit") == "1", self.set_suit))
+        # Choosing the same kind again changes nothing, so this is the way back.
+        self.changed = Adw.ActionRow(title="Reset the paint")
+        reset = Gtk.Button(label="Reset", valign=Gtk.Align.CENTER, tooltip_text="Put the sliders back to how this kind of paint comes")
+        reset.connect("clicked", lambda _: self.set_preset(self.presets[self.kind.get_selected()]))
+        self.changed.add_suffix(reset)
+        self.changed.set_activatable_widget(reset)
+        g.add(self.changed)
         self.remembered = Adw.ActionRow(title="Pictures with their own paint")
         same = Gtk.Button(label="Same for all", valign=Gtk.Align.CENTER, tooltip_text="Forget them and use the last chosen paint everywhere")
         same.connect("clicked", self.forget_paints)

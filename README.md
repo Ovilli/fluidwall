@@ -121,6 +121,8 @@ brings back the defaults, with an undo; it keeps your mixes and depth maps.
 * What you choose is kept for the picture on show and comes back with it. Pictures
   without a choice of their own use your last one. *Same for all* forgets them.
 
+*Reset the paint* puts the sliders back to how the kind of paint comes.
+
 **Paint mixes:** the settings app copies a mix as one line of text. Send it to somebody,
 who presses *Paste*.
 

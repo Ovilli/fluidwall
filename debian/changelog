@@ -11,7 +11,7 @@ fluidwall (2.1.0-1) unstable; urgency=medium
     paint mixes to keep and share.
   * Draw nothing on monitors that a window covers; less detail while the
     graphics card is too busy.
-  * Reset all settings, with an undo.
+  * Reset the paint, or all settings with an undo.
   * fluidwall --doctor finds out what is wrong.
   * Do not lose mouse movement while the compositor is busy.
 
