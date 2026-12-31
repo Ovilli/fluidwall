@@ -30,7 +30,15 @@ and leaves your normal wallpaper alone if there is no graphics acceleration.
 
 ## Install
 
-Debian 13 and similar, from a checkout:
+**Debian 13** (64-bit Intel or AMD): download `fluidwall_*_amd64.deb` from the
+[latest release](https://github.com/Ovilli/fluidwall/releases/latest), for KDE also
+`fluidwall-plasma_*_amd64.deb`, then in the download folder:
+
+    sudo apt install ./fluidwall*_amd64.deb
+
+There are no automatic updates; install a newer release the same way.
+
+To build the packages yourself, from a checkout:
 
     sudo apt install build-essential devscripts
     sudo apt build-dep ./

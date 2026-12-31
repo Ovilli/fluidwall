@@ -28,3 +28,28 @@ jobs:
       - run: dpkg-buildpackage -b -uc && lintian --fail-on error ../*.changes && mkdir out && mv ../*.deb out
       - uses: actions/upload-artifact@v4
         with: { name: deb, path: out }
+  install:   # the finished packages, on a system without any build tools
+    needs: package
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: deb, path: out }
+      - run: rm out/*-dbgsym_* && apt-get update && apt-get install -y --no-install-recommends ./out/*.deb
+      - run: fluidwall --version && fluidwall --show-config && ! ldd /usr/bin/fluidwall | grep 'not found'
+  release:   # git tag -a --cleanup=verbatim v1.2.3; the tag's message becomes the notes
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [session, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: deb, path: out }
+      - run: grep -q "version: '${GITHUB_REF_NAME#v}'" meson.build
+      - run: git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"   # checkout drops the message
+      - run: rm out/*-dbgsym_* && (cd out && sha256sum *.deb > SHA256SUMS)
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Fluid Wallpaper ${GITHUB_REF_NAME#v}" --notes-from-tag out/*
