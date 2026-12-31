@@ -59,7 +59,7 @@ static char *image_path(char *v) {   // allow ~/ and file://
 }
 
 // One group's kind of paint with its own sliders on top.
-static const Preset *paint(GKeyFile *f, const char *group, FwLook *look) {
+static const Preset *paint(GKeyFile *f, const char *group, int suit, FwLook *look) {
     char *name = text(f, group, "preset", "classic");
     const Preset *p = &presets[0];
     int known = 0;
@@ -72,6 +72,7 @@ static const Preset *paint(GKeyFile *f, const char *group, FwLook *look) {
         float *v = (float *)((char *)look + sliders[i].at);
         *v = number(f, group, sliders[i].key, *v, sliders[i].lo, sliders[i].hi);
     }
+    if (!look->reach && !suit) look->reach = 1;
     return p;
 }
 
@@ -83,7 +84,8 @@ FwConfig *fw_config_load(const char *path) {
         if (!g_error_matches(err, G_FILE_ERROR, G_FILE_ERROR_NOENT)) g_printerr("fluidwall: config: %s\n", err->message);
         g_error_free(err);
     }
-    const Preset *p = paint(f, "fluid", &c->look);
+    c->suit = g_key_file_get_boolean(f, "fluid", "suit", NULL);
+    const Preset *p = paint(f, "fluid", c->suit, &c->look);
     c->look.hold = number(f, "picture", "depth-effect", 1, 0, 1);
     c->detail = (int)number(f, "fluid", "detail", p->detail, 32, 256);
     c->fps = (int)number(f, "power", "fps", p->fps, 10, 240);
@@ -110,7 +112,7 @@ FwConfig *fw_config_load(const char *path) {
             else g_free(v);
         } else if (g_str_has_prefix(*g, "paint ")) {
             FwLook *look = g_new(FwLook, 1);
-            paint(f, *g, look);
+            paint(f, *g, c->suit, look);
             look->hold = c->look.hold;
             g_hash_table_insert(c->paints, g_strdup(*g + 6), look);
         }
@@ -138,7 +140,7 @@ const FwLook *fw_config_look(const FwConfig *c, const char *picture) {
 
 void fw_config_use_preset(FwConfig *c, const char *name) {
     for (size_t i = 0; i < G_N_ELEMENTS(presets); i++)
-        if (!strcmp(presets[i].name, name)) { float hold = c->look.hold; c->look = presets[i].look; c->look.hold = hold; c->detail = presets[i].detail; }
+        if (!strcmp(presets[i].name, name)) { float hold = c->look.hold; c->look = presets[i].look; c->look.hold = hold; if (!c->look.reach && !c->suit) c->look.reach = 1; c->detail = presets[i].detail; }
 }
 
 const char *fw_config_preset(int i) { return i < (int)G_N_ELEMENTS(presets) ? presets[i].name : NULL; }
@@ -155,6 +157,7 @@ void fw_config_print(const FwConfig *c, const char *picture) {
     g_print("fade=%s\n", g_ascii_formatd(v, sizeof v, "%.3f", c->fade));
     g_print("drift=%s\n", g_ascii_formatd(v, sizeof v, "%.3f", c->drift));
     g_print("depth-effect=%s\n", g_ascii_formatd(v, sizeof v, "%.3f", c->look.hold));
+    g_print("suit=%d\n", c->suit);
     g_print("windows=%d\n", c->windows);
     g_print("adaptive=%d\nslideshow=%s\ninterval=%d\n", c->adaptive, c->slideshow ? c->slideshow : "", c->interval);
     g_print("music=%d\nstrength=%s\n", c->music, g_ascii_formatd(v, sizeof v, "%.3f", c->music_level));

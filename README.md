@@ -11,8 +11,8 @@ ripples when you click, and slowly becomes the picture again.
 
 ## What it does
 
-* **Suits every picture.** Abstract pictures flow freely; faces, drawings and scenes
-  only bend, so they stay recognisable. Each picture remembers the paint you chose.
+* **Paint for every picture.** Let abstract pictures flow freely, while faces, drawings
+  and scenes only bend and stay recognisable. Each picture remembers the paint you chose.
 * **Nine kinds of paint,** from water to honey, lava and glass, each with sliders, and
   your own mixes to keep and share.
 * **Depth.** Near things stand still while the background flows past them.
@@ -83,6 +83,7 @@ Open **Fluid Wallpaper** from the applications, or edit
     [fluid]
     preset=classic     # calm, wild, water, honey, ink, lava, glass, battery
     brush=0.055        # any slider of the settings app overrides the preset
+    suit=false         # true: how far paint may travel depends on the picture
     windows=true       # windows push the paint along while you drag them
     drift=0            # above 0, up to 1: stirs itself gently now and then
 
@@ -109,12 +110,12 @@ brings back the defaults, with an undo; it keeps your mixes and depth maps.
 
 ### Which paint for which picture
 
-You need not do anything: paint flows any distance only in pictures that are clearly
-abstract and colourful, and bends gently in all others. This is careful on purpose, so
-about half of the abstract pictures are treated gently too. To decide yourself:
-
-* **Reach** sets how far paint may travel: 0 suits it to the picture, 1 is any distance,
-  small values keep the picture recognisable.
+* **Reach** sets how far paint may travel: 1 is any distance, small values keep the
+  picture recognisable.
+* **Suit the reach to each picture** (off at first) decides that for you: paint flows any
+  distance only in pictures that are clearly abstract and colourful, and bends gently in
+  all others. It is careful on purpose, so about half of the abstract pictures are
+  treated gently too.
 * **Glass** is made for drawings, photos and anything with people or lines. The picture
   bends like liquid glass.
 * What you choose is kept for the picture on show and comes back with it. Pictures

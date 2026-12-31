@@ -35,6 +35,8 @@ for junk in ("no groups here", b"\xff\xfe\x00\x01" * 100, "[fluid\nbrush=1", "=\
 assert show("[picture]\nimage=~/a b.png\n")[0]["image"] == os.path.expanduser("~/a b.png")
 assert show("[picture]\nimage=file:///tmp/a%20b.png\n")[0]["image"] == "/tmp/a b.png"
 assert base["depth-effect"] == "1.000" and show("[picture]\ndepth-effect=0\n")[0]["depth-effect"] == "0.000"
+assert base["suit"] == "0" and base["reach"] == "1.000", "paint flows freely unless told otherwise"
+assert show("[fluid]\nsuit=true\n")[0]["reach"] == "0.000" and show("[fluid]\npreset=glass\n")[0]["reach"] == "0.050"
 assert base["windows"] == "1" and show("[fluid]\nwindows=false\n")[0]["windows"] == "0"
 v = show("[fluid]\ndrift=7\n[power]\nadaptive=false\n[picture]\nslideshow=~/pics\ninterval=0\n")[0]
 assert (v["drift"], v["adaptive"], v["slideshow"], v["interval"]) == ("1.000", "0", os.path.expanduser("~/pics"), "1"), v

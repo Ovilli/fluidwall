@@ -13,6 +13,7 @@ typedef struct {
     int music;
     float music_level;
     float drift;             // stirs itself now and then, 0 = never
+    int suit;                // how far paint may travel depends on the picture
     int windows;             // dragged windows stir
     int adaptive;            // less detail if the graphics card cannot keep up
     char *slideshow;         // folder, or NULL

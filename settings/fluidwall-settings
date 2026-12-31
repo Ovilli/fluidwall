@@ -30,7 +30,7 @@ SLIDERS = [
     ("heal", "Memory", "How long the picture stays stirred", 1, 20, .5),
     ("gloss", "Shine", "Wet highlights, 0 saves some power", 0, 3, .1),
     ("click", "Click ripples", "", 0, 1.5, .05),
-    ("reach", "Reach", "How far paint may travel. 0 suits it to the picture, low keeps it recognisable", 0, 1, .01),
+    ("reach", "Reach", "How far paint may travel. Low keeps the picture recognisable", 0, 1, .01),
     ("depth", "Bright paint is thicker", "Colours flow at different speeds", 0, 1, .05),
 ]
 PAINT = ["preset"] + [key for key, *_ in SLIDERS]
@@ -255,6 +255,8 @@ class Window(Adw.PreferencesWindow):
         g.add(self.kind)
         for key, *rest in SLIDERS:
             g.add(self.slider("fluid", key, *rest))
+        g.add(self.toggle("Suit the reach to each picture", "Drawings, photos and faces only bend, abstract pictures flow freely",
+                          self.values.get("suit") == "1", self.set_suit))
         self.remembered = Adw.ActionRow(title="Pictures with their own paint")
         same = Gtk.Button(label="Same for all", valign=Gtk.Align.CENTER, tooltip_text="Forget them and use the last chosen paint everywhere")
         same.connect("clicked", self.forget_paints)
@@ -339,6 +341,13 @@ class Window(Adw.PreferencesWindow):
         if not self.switch.set(on):
             hint = "log out and in once, then try again" if self.switch.gnome_wayland else "is it installed completely?"
             self.add_toast(Adw.Toast(title=f"That did not work: {hint}"))
+
+    def set_suit(self, on):
+        # A reach of 0 leaves it to the picture
+        self.set_paint({"reach": None})
+        self.config.set("fluid", "suit", "true" if on else None)
+        self.config.save()
+        self.show_values()
 
     def set_preset(self, name):
         # a preset replaces the sliders

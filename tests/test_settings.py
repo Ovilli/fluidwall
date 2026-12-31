@@ -90,6 +90,8 @@ def check(self):
     assert paint_of("a") == ("honey", 7) and paint_of("b")[0] == "glass" and w.remembered.get_visible()
     w.forget_paints(None)
     assert paint_of("a")[0] == paint_of("b")[0] == "glass" and not w.remembered.get_visible()
+    w.set_preset("classic"); w.set_suit(True); assert w.scales["reach"].get_value() == 0
+    w.set_suit(False); assert w.scales["reach"].get_value() == 1
     w.set_preset("wild"); w.config.set("music", "enabled", "true"); w.config.save()
     kept = open(app.CONFIG).read()
     fresh = w.start_over("", "reset")

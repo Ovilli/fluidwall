@@ -2,8 +2,8 @@ fluidwall (2.1.0-1) unstable; urgency=medium
 
   * Depth maps: near things stand still while the background flows. One button
     installs what they need, with a preview, a way to remove them and a switch.
-  * Pictures that are not clearly abstract only bend gently; new kind of paint
-    Glass and slider Reach. Each picture remembers its paint.
+  * New kind of paint for drawings and photos: Glass, and the slider Reach, which
+    can be suited to each picture. Each picture remembers its paint.
   * Get along with desktop icon extensions.
   * Fix a mixture of two pictures staying after a change behind a window.
   * Windows push the paint along while they are dragged (X11 and GNOME).
