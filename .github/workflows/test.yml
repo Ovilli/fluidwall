@@ -11,7 +11,7 @@ jobs:
         test: [unit, x11, sway, gnome, settings, plasma]
     container:
       image: debian:trixie
-      options: --cap-add=SYS_NICE
+      options: --cap-add=SYS_NICE --init
     steps:
       - uses: actions/checkout@v4
       - name: Install what is needed

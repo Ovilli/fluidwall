@@ -8,8 +8,10 @@ void fw_music_stop(void) {}
 #include <pulse/error.h>
 #include <pulse/simple.h>
 
-#define RATE  8000
-#define BLOCK 400    // 50 ms
+// PipeWire runs the whole output at a rate that suits its streams, and stays
+// there. Asking for a low one made everything that was playing sound muffled.
+#define RATE  48000
+#define BLOCK 2400   // 50 ms
 
 static void (*on_beat)(float);
 static GThread *thread;
@@ -35,7 +37,7 @@ static gpointer listen_loop(gpointer u) {
         while (pa && !g_atomic_int_get(&stop) && pa_simple_read(pa, buf, sizeof buf, &err) >= 0) {
             float energy = 0;
             for (int i = 0; i < BLOCK; i++) {
-                low += .09f * (buf[i] / 32768.f - low);   // one-pole low pass, about 120 Hz
+                low += .0156f * (buf[i] / 32768.f - low);   // one-pole low pass, about 120 Hz
                 energy += low * low;
             }
             energy = sqrtf(energy / BLOCK);

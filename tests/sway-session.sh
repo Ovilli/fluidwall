@@ -33,6 +33,7 @@ if pulseaudio --start --exit-idle-time=-1 -n -L "module-null-sink sink_name=n" -
     streams() { pactl list short source-outputs | wc -l; }
     ok "music off: does not listen" '[ $(streams) = 0 ]'
     printf '[music]\nenabled=true\n' > "$CONF"; sleep 1.5; ok "music on: listens" '[ $(streams) = 1 ]'
+    ok "and leaves the sound quality alone" 'pactl list source-outputs | grep -q "Sample Specification: .* 48000Hz"'
     shot q0; paplay beat.wav & sleep 3; shot q1; ok "beats stir" '[ $(differ q0.png q1.png) -gt 20 ]'
     rm "$CONF"; sleep 1.5; ok "off again: stops listening" '[ $(streams) = 0 ]'; pulseaudio --kill
 fi
