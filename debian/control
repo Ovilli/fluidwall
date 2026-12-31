@@ -1,0 +1,30 @@
+Source: fluidwall
+Section: x11
+Priority: optional
+Maintainer: ovilli <ovilli@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), meson (>= 1.0), pkgconf, python3, libepoxy-dev, libgdk-pixbuf-2.0-dev,
+ libglib2.0-dev, libx11-dev, libxi-dev, libxrandr-dev, libxext-dev, libwayland-dev, wayland-protocols,
+ libpulse-dev, cmake, extra-cmake-modules, qt6-base-dev, qt6-declarative-dev
+Standards-Version: 4.7.2
+Homepage: https://github.com/ovilli/fluidwall
+Rules-Requires-Root: no
+
+Package: fluidwall
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
+Description: interactive fluid wallpaper
+ Turns your wallpaper into paint that flows when the mouse passes over the
+ desktop or clicks on it, and then slowly becomes the picture again. It draws
+ nothing while nothing moves.
+ .
+ Works on X11 desktops, on Wayland compositors with the layer-shell protocol
+ such as Sway and Hyprland, and on GNOME Wayland with the included extension.
+
+Package: fluidwall-plasma
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, fluidwall (= ${binary:Version}), plasma-workspace, qml6-module-qtquick-dialogs
+Description: interactive fluid wallpaper for KDE Plasma
+ Turns your wallpaper into paint that flows when the mouse passes over the
+ desktop or clicks on it, and then slowly becomes the picture again.
+ .
+ This package adds "Fluid" to the wallpaper types of Plasma 6.

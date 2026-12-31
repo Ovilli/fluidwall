@@ -1,0 +1,30 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [unit, x11, sway, gnome, settings, plasma]
+    container:
+      image: debian:trixie
+      options: --cap-add=SYS_NICE
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what is needed
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $(sed 's/#.*//' tests/packages.txt) ${{ matrix.test == 'gnome' && 'gnome-shell' || '' }} ${{ matrix.test == 'plasma' && '$(sed "s/#.*//" tests/packages-plasma.txt)' || '' }}
+      - run: tests/run.sh ${{ matrix.test }}
+  package:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends build-essential lintian && apt-get build-dep -y ./
+      - run: dpkg-buildpackage -b -uc && lintian --fail-on error ../*.changes && mkdir out && mv ../*.deb out
+      - uses: actions/upload-artifact@v4
+        with: { name: deb, path: out }

@@ -1,0 +1,4 @@
+gcc g++ meson pkgconf python3 libepoxy-dev libgdk-pixbuf-2.0-dev libglib2.0-dev libglib2.0-bin   # build
+libx11-dev libxi-dev libxrandr-dev libxext-dev libwayland-dev wayland-protocols libpulse-dev
+libegl-mesa0 libgl1-mesa-dri libgles2 dbus-daemon procps ffmpeg psmisc                           # run
+xvfb xauth xdotool x11-utils mutter sway grim python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 pulseaudio pulseaudio-utils

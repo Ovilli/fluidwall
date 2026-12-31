@@ -1,0 +1,48 @@
+// What a windowing system has to provide. Implemented by x11.c and wayland.c.
+#pragma once
+#include "engine.h"
+
+typedef struct {
+    char *name;               // connector, e.g. "HDMI-A-1"
+    int x, y, lw, lh;         // place in the desktop layout
+    int w, h;                 // pixels to render
+    void *window;             // owned by the backend
+    // owned by app.c:
+    FwSim *sim;
+    int has_prev;
+    float px, py;
+} FwOutput;
+
+typedef struct {
+    int moved;                // anything happened since the last call
+    FwOutput *over;           // output whose bare wallpaper the cursor is on, or NULL
+    float x, y;               // there, in output heights, y up
+    int clicked;
+} FwPointer;
+
+typedef struct {
+    const char *name;
+    // Connects, creates hidden windows and makes a GL context current. Returns
+    // 0 if this windowing system is not there. *why explains a fatal problem.
+    int (*open)(const char **why);
+    void (*close)(void);      // before starting over
+    void (*show)(FwOutput *o, int visible);
+    void (*current)(FwOutput *o);
+    void (*present)(FwOutput *o);
+    int (*ready)(FwOutput *o);          // may another frame be drawn now?
+    int (*covered)(FwOutput *o);        // is it certainly invisible?
+    void (*listen)(int on);             // receive mouse events at all?
+    void (*pointer)(FwPointer *p);
+} FwBackend;
+
+extern const FwBackend fw_x11, fw_wayland;
+
+// Services of app.c for backends.
+FwOutput *fw_add_output(const char *name, int x, int y, int lw, int lh, int w, int h);
+extern FwOutput *fw_outputs[];
+extern int fw_output_count;
+void fw_wake(void);                        // input arrived or a frame can be drawn
+void fw_repaint(FwOutput *o);              // contents were lost
+void fw_resized(FwOutput *o);              // o->w/h changed
+void fw_start_over(const char *why);       // layout changed; happens when not dormant
+void fw_quit(const char *why);             // clean exit, systemd will not restart us

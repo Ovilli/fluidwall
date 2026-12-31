@@ -1,0 +1,2 @@
+option('music', type: 'feature', value: 'auto', description: 'Ripples on the beat of playing music (needs libpulse)')
+option('systemduserunitdir', type: 'string', value: '', description: 'Where to install the user service')

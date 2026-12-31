@@ -1,0 +1,10 @@
+build/
+obj-*/
+__pycache__/
+*.pkg.tar.*
+/debian/.debhelper/
+/debian/files
+/debian/*.substvars
+/debian/debhelper-build-stamp
+/debian/fluidwall/
+/debian/fluidwall-plasma/

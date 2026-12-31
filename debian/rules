@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	dh_auto_configure --buildsystem=meson -Bobj-main -- -Dmusic=enabled
+	dh_auto_configure --buildsystem=cmake --sourcedirectory=kde -Bobj-kde
+
+override_dh_auto_build:
+	dh_auto_build --buildsystem=meson -Bobj-main
+	dh_auto_build --buildsystem=cmake --sourcedirectory=kde -Bobj-kde
+
+# The drawing test needs EGL, which build machines lack; CI runs it.
+override_dh_auto_test:
+	cd obj-main && meson test config
+
+override_dh_auto_install:
+	dh_auto_install --buildsystem=meson -Bobj-main --destdir=debian/fluidwall
+	dh_auto_install --buildsystem=cmake --sourcedirectory=kde -Bobj-kde --destdir=debian/fluidwall-plasma
+
+# Every user decides for themselves whether to switch it on.
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable

@@ -1,0 +1,2 @@
+cmake extra-cmake-modules qt6-base-dev qt6-declarative-dev plasma-workspace plasma-desktop kwin-wayland
+kactivitymanagerd libxcb-cursor0 qml6-module-qtquick-dialogs breeze

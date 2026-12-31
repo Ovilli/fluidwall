@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fluid Wallpaper
+Comment=Change how your interactive wallpaper flows
+Exec=fluidwall-settings
+Icon=io.github.ovilli.Fluidwall
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;background;fluid;live;

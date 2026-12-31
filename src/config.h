@@ -1,0 +1,29 @@
+// ~/.config/fluidwall/config.ini. Every key is optional; bad values are clamped.
+#pragma once
+#include "engine.h"
+#include <glib.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct {
+    FwLook look;
+    int detail;              // solver cells per output height
+    int fps, fps_battery;
+    float fade;              // seconds to fade to a new wallpaper
+    int music;
+    float music_level;
+    char *image, *fit;       // "auto" follows the desktop's own wallpaper setting
+    GHashTable *monitors;    // output name -> image
+} FwConfig;
+
+char *fw_config_path(void);
+FwConfig *fw_config_load(const char *path);   // never fails; a missing file means defaults
+void fw_config_free(FwConfig *c);
+void fw_config_use_preset(FwConfig *c, const char *name);   // unknown names change nothing
+const char *fw_config_image(const FwConfig *c, const char *output);
+const char *fw_config_preset(int i);             // name, or NULL past the last one
+void fw_config_print(const FwConfig *c);          // effective values, for the settings app
+int fw_fit_parse(const char *name, FwFit *out);   // accepts our names and GNOME's
+#ifdef __cplusplus
+}
+#endif

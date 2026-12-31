@@ -1,0 +1,260 @@
+#!/usr/bin/python3
+"""Settings for the fluid wallpaper. Only edits ~/.config/fluidwall/config.ini;
+the running wallpaper watches that file, so every change shows at once."""
+import os
+import shutil
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+CONFIG = os.path.join(GLib.get_user_config_dir(), "fluidwall", "config.ini")
+EXTENSION = "fluidwall@ovilli.github.io"
+DESKTOP = os.environ.get("XDG_CURRENT_DESKTOP", "")
+WAYLAND = bool(os.environ.get("WAYLAND_DISPLAY"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# key, title, subtitle, lowest, highest, step
+SLIDERS = [
+    ("brush", "Brush size", "How wide the cursor stirs", .01, .15, .005),
+    ("drag", "Grip", "How strongly the cursor pulls the paint", 0, 1, .05),
+    ("swirl", "Swirl", "How much it curls up", 0, 20, .5),
+    ("damping", "Thickness", "Thick paint stops sooner", .1, 5, .1),
+    ("heal", "Memory", "How long the picture stays stirred", 1, 20, .5),
+    ("gloss", "Shine", "Wet highlights, 0 saves some power", 0, 3, .1),
+    ("click", "Click ripples", "", 0, 1.5, .05),
+    ("depth", "Bright paint is thicker", "Colours flow at different speeds", 0, 1, .05),
+]
+FITS = ["auto", "zoom", "fit", "stretch", "center", "tile", "span"]
+
+
+def daemon():
+    beside = os.path.join(HERE, "fluidwall")
+    return beside if os.access(beside, os.X_OK) else shutil.which("fluidwall") or "fluidwall"
+
+
+def run(*cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        return r.returncode == 0, r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ""
+
+
+class Config:
+    def __init__(self):
+        self.file = GLib.KeyFile()
+        try:
+            self.file.load_from_file(CONFIG, GLib.KeyFileFlags.KEEP_COMMENTS)
+        except GLib.Error:
+            pass   # none yet
+        self.pending = 0
+
+    def get(self, group, key, fallback=""):
+        try:
+            return self.file.get_string(group, key)
+        except GLib.Error:
+            return fallback
+
+    def set(self, group, key, value):
+        if value is None:
+            try:
+                self.file.remove_key(group, key)
+            except GLib.Error:
+                pass
+        else:
+            self.file.set_string(group, key, str(value))
+        if not self.pending:   # sliders fire quickly
+            self.pending = GLib.timeout_add(80, self.save)
+
+    def save(self):
+        if self.pending:
+            GLib.source_remove(self.pending)
+            self.pending = 0
+        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+        self.file.save_to_file(CONFIG)   # atomic
+        return False
+
+    def effective(self):
+        """What the wallpaper makes of the file: presets and limits applied."""
+        ok, out = run(daemon(), "--show-config")
+        return dict(line.split("=", 1) for line in out.splitlines() if "=" in line) if ok else {}
+
+
+class Switch:
+    """Turns the wallpaper on and off, however this desktop runs it."""
+    def __init__(self):
+        self.gnome_wayland = WAYLAND and "GNOME" in DESKTOP
+        self.available = "KDE" not in DESKTOP
+
+    def get(self):
+        if self.gnome_wayland:
+            ok, out = run("gnome-extensions", "list", "--enabled")
+            return ok and EXTENSION in out.split()
+        return run("systemctl", "--user", "is-active", "--quiet", "fluidwall")[0]
+
+    def set(self, on):
+        if self.gnome_wayland:
+            return run("gnome-extensions", "enable" if on else "disable", EXTENSION)[0]
+        return run("systemctl", "--user", "enable" if on else "disable", "--now", "fluidwall")[0]
+
+
+class Window(Adw.PreferencesWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Fluid Wallpaper", default_width=620, default_height=760)
+        self.set_search_enabled(False)
+        self.config, self.switch, self.loading = Config(), Switch(), True
+        self.scales, self.values = {}, self.config.effective()
+        self.presets = self.values.get("presets", "classic").split(",")
+        self.add(self.paint_page())
+        self.add(self.picture_page())
+        self.add(self.more_page())
+        self.loading = False
+        self.connect("close-request", lambda *_: self.config.save() if self.config.pending else False)
+
+    def group(self, page, title, description=None):
+        g = Adw.PreferencesGroup(title=title, description=description)
+        page.add(g)
+        return g
+
+    def toggle(self, title, subtitle, active, changed):
+        row = Adw.SwitchRow(title=title, subtitle=subtitle, active=active)
+        row.connect("notify::active", lambda r, _: None if self.loading else changed(r.get_active()))
+        return row
+
+    def choice(self, title, options, current, changed):
+        row = Adw.ComboRow(title=title, model=Gtk.StringList.new([o.capitalize() for o in options]))
+        row.set_selected(options.index(current) if current in options else 0)
+        row.connect("notify::selected", lambda r, _: None if self.loading else changed(options[r.get_selected()]))
+        return row
+
+    def slider(self, group, key, title, subtitle, low, high, step, digits=2):
+        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        scale.set_size_request(230, -1)
+        scale.set_draw_value(True)
+        scale.set_value_pos(Gtk.PositionType.LEFT)
+        scale.set_digits(digits)
+        scale.set_valign(Gtk.Align.CENTER)
+        scale.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        scale.connect("value-changed", lambda s: None if self.loading
+                      else self.config.set(group, key, f"{s.get_value():.{digits + 1}f}"))
+        row.add_suffix(scale)
+        self.scales[key] = scale
+        return row
+
+    def show_values(self):
+        self.loading = True
+        self.values = self.config.effective()
+        for key, scale in self.scales.items():
+            if key in self.values:
+                scale.set_value(float(self.values[key]))
+        self.loading = False
+
+    def paint_page(self):
+        page = Adw.PreferencesPage(title="Paint", icon_name="applications-graphics-symbolic")
+        if self.switch.available:
+            self.group(page, "").add(self.toggle("Fluid wallpaper", "Also starts at login", self.switch.get(), self.set_running))
+        g = self.group(page, "Paint", "Changes show at once. Move the cursor over the bare desktop to try them.")
+        g.add(self.choice("Kind of paint", self.presets, self.config.get("fluid", "preset", "classic"), self.set_preset))
+        for key, *rest in SLIDERS:
+            g.add(self.slider("fluid", key, *rest))
+        self.show_values()
+        self.loading = True
+        return page
+
+    def set_running(self, on):
+        if not self.switch.set(on):
+            hint = "log out and in once, then try again" if self.switch.gnome_wayland else "is it installed completely?"
+            self.add_toast(Adw.Toast(title=f"That did not work: {hint}"))
+
+    def set_preset(self, name):
+        for key, *_ in SLIDERS:   # a preset replaces the sliders
+            self.config.set("fluid", key, None)
+        self.config.set("fluid", "detail", None)
+        self.config.set("fluid", "preset", name)
+        self.config.save()
+        self.show_values()
+
+    def picture_page(self):
+        page = Adw.PreferencesPage(title="Picture", icon_name="image-x-generic-symbolic")
+        g = self.group(page, "Picture", "Automatic follows the wallpaper of your desktop, or uses the built-in picture.")
+        g.add(self.image_row("All monitors", "picture"))
+        g.add(self.choice("Placement", FITS, self.config.get("picture", "fit", "auto"),
+                          lambda v: self.config.set("picture", "fit", v)))
+        g.add(self.slider("picture", "fade", "Fade to a new picture", "Seconds", 0, 5, .1, 1))
+        monitors = [m.get_connector() for m in Gdk.Display.get_default().get_monitors()]
+        monitors = [m for m in monitors if m]
+        if len(monitors) > 1:
+            g = self.group(page, "Different picture per monitor")
+            for name in monitors:
+                g.add(self.image_row(name, f"monitor {name}"))
+        return page
+
+    def image_row(self, title, group):
+        row = Adw.ActionRow(title=title)
+
+        def label():
+            path = self.config.get(group, "image", "auto")
+            text = path if path != "auto" else ("Automatic" if group == "picture" else "Same as all")
+            row.set_subtitle(GLib.markup_escape_text(text))
+            reset.set_sensitive(path != "auto")
+
+        def chosen(dialog, result):
+            try:
+                path = dialog.open_finish(result).get_path()
+            except GLib.Error:
+                return   # cancelled
+            if path:
+                self.config.set(group, "image", path)
+                label()
+
+        def choose(_):
+            f = Gtk.FileFilter(name="Images")
+            f.add_pixbuf_formats()
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            filters.append(f)
+            Gtk.FileDialog(title="Choose a picture", filters=filters).open(self, None, chosen)
+
+        def clear(_):
+            self.config.set(group, "image", None)
+            label()
+
+        reset = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Back to automatic")
+        reset.connect("clicked", clear)
+        pick = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        pick.connect("clicked", choose)
+        for b in (reset, pick):
+            row.add_suffix(b)
+        label()
+        return row
+
+    def more_page(self):
+        page = Adw.PreferencesPage(title="More", icon_name="preferences-other-symbolic")
+        g = self.group(page, "Music", "Ripples on the beat of whatever is playing. Draws continuously while music "
+                                      "plays, so it uses more power. Nothing is recorded.")
+        g.add(self.toggle("React to music", "", self.values.get("music") == "1",
+                          lambda on: self.config.set("music", "enabled", "true" if on else "false")))
+        g.add(self.slider("music", "strength", "Strength", "", .1, 4, .1, 1))
+        g = self.group(page, "Power", "Nothing is drawn at all while the paint is at rest.")
+        g.add(self.slider("power", "fps", "Frames per second", "Plugged in", 15, 144, 1, 0))
+        g.add(self.slider("power", "fps-battery", "On battery", "Frames per second", 10, 144, 1, 0))
+        g.add(self.slider("fluid", "detail", "Detail", "Finer swirls need more graphics power", 48, 256, 8, 0))
+        self.show_values()
+        self.loading = True
+        return page
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.ovilli.Fluidwall")
+
+    def do_activate(self):
+        (self.get_active_window() or Window(self)).present()
+
+
+if __name__ == "__main__":
+    sys.exit(App().run(sys.argv))

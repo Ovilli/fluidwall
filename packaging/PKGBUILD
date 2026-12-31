@@ -1,0 +1,38 @@
+# Maintainer: ovilli
+pkgbase=fluidwall
+pkgname=(fluidwall fluidwall-plasma)
+pkgver=2.0.0
+pkgrel=1
+pkgdesc='Interactive fluid wallpaper'
+arch=(x86_64 aarch64)
+url='https://github.com/ovilli/fluidwall'
+license=(MIT)
+makedepends=(meson python wayland-protocols cmake extra-cmake-modules qt6-declarative
+             libepoxy gdk-pixbuf2 libx11 libxi libxrandr libxext wayland libpulse)
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')   # fill in with updpkgsums once the release exists
+
+build() {
+  arch-meson $pkgbase-$pkgver build
+  meson compile -C build
+  cmake -S $pkgbase-$pkgver/kde -B build-kde -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=None
+  cmake --build build-kde
+}
+
+check() {
+  meson test -C build config
+}
+
+package_fluidwall() {
+  depends=(libepoxy gdk-pixbuf2 libx11 libxi libxrandr libxext wayland libpulse glib2)
+  optdepends=('python-gobject: settings app' 'gtk4: settings app' 'libadwaita: settings app')
+  meson install -C build --destdir "$pkgdir"
+  install -Dm644 $pkgbase-$pkgver/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_fluidwall-plasma() {
+  pkgdesc='Interactive fluid wallpaper for KDE Plasma'
+  depends=("fluidwall=$pkgver" plasma-workspace qt6-declarative libepoxy gdk-pixbuf2)
+  DESTDIR="$pkgdir" cmake --install build-kde
+  install -Dm644 $pkgbase-$pkgver/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

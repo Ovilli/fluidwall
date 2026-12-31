@@ -1,0 +1,38 @@
+#!/bin/bash
+# A GNOME-like X11 session: Xvfb, mutter, fake login manager.
+[ -n "${INNER:-}" ] || INNER=1 exec dbus-run-session -- "$0" "$@"
+. "$(dirname "$0")/lib.sh"
+export DISPLAY=:77 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=x11; FAKE_BUS=$DBUS_SESSION_BUS_ADDRESS
+bg Xvfb :77 -screen 0 1280x720x24 >/dev/null 2>&1; until_true 50 'xdpyinfo >/dev/null 2>&1'
+mkfifo ctl; exec 9<>ctl; bg python3 "$SRC/tests/fake_logind.py" --locked <ctl 2>/dev/null
+bg mutter --x11 >/dev/null 2>&1; WM=$LAST; until_true 80 'xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "#"'; sleep 1
+picture a.png "mandelbrot=s=1600x900"; picture b.png "testsrc2=s=1600x900"
+echo '<background/>' > slides.xml; printf '\377\330\377\340 broken' > bad.jpg
+wallpaper() { gsettings set org.gnome.desktop.background picture-uri "file://$T/$1"; }
+gsettings set org.gnome.desktop.interface color-scheme default; wallpaper a.png
+shot() { ffmpeg -v error -y -f x11grab -video_size 1280x720 -draw_mouse 0 -i :77 -frames:v 1 "$1.png"; }
+mapped() { for w in $(xwininfo -root -tree | awk '/"fluidwall"/{print $1}'); do xwininfo -id "$w"; done | grep -c IsViewable; }
+count() { grep -c "$1" log; }
+stir() { xdotool mousemove 300 260; for i in $(seq 0 40); do xdotool mousemove_relative -- 12 $(( i%14 < 7 ? 25 : -25 )); sleep .015; done; }
+
+env -u FLUIDWALL_SOFTWARE DBUS_SYSTEM_BUS_ADDRESS=unix:path=/x "$BIN" 2>refused; ok "refuses CPU rendering" "grep -q acceleration refused"
+start; sleep 1.5
+ok "locked at start: waits without windows" 'alive && [ "$(mapped)" = 0 ]'
+echo unlock >&9; ok "unlock: appears" 'until_true 80 "[ \$(mapped) = 1 ]"'; sleep 1
+timeout 5 "$BIN" 2>/dev/null; ok "second instance leaves" '[ $? = 0 ]'
+shot rest; stir; shot s1; ok "mouse stirs" '[ $(differ rest.png s1.png) -gt 100 ]'
+until_true 400 resting; shot s2; ok "heals exactly" '[ $(differ rest.png s2.png) = 0 ]'
+a=$(ticks); w=$(switches); sleep 3; ok "at rest: no CPU, no wakeups" '[ $(($(ticks)-a)) -le 1 ] && [ $(($(switches)-w)) -le 3 ]'
+xdotool mousemove 640 360 sleep .2; sleep 1; shot c0; xdotool click 1; sleep .3; shot c1; ok "click ripples" '[ $(differ c0.png c1.png) -gt 20 ]'
+echo lock >&9; sleep .5; a=$(ticks); w=$(switches); stir; ok "locked: ignores the mouse" '[ $(($(ticks)-a)) = 0 ] && [ $(($(switches)-w)) -le 2 ]'
+n=$(wc -l <log); wallpaper b.png; kill -HUP $P; echo sleep >&9; echo wake >&9; sleep 2.5; ok "locked: postpones all work" '[ $(wc -l <log) = $n ]'
+echo unlock >&9; ok "unlocked: catches up" 'until_true 90 "grep -q b.png log"'; sleep 2; ok "still alive" 'alive && [ $(mapped) = 1 ]'
+for f in slides.xml missing.png bad.jpg; do wallpaper $f; ok "unusable wallpaper $f: steps aside" 'until_true 40 "[ \$(mapped) = 0 ]" && alive'; wallpaper a.png; until_true 40 '[ $(mapped) = 1 ]' || ok "comes back" false; done
+sleep 1.5; shot f0; ok "comes back unchanged" '[ $(differ rest.png f0.png) -le 1 ]'
+printf '[picture]\nimage=%s\nfade=0\n' "$T/b.png" > "$CONF"; sleep 1; shot k1; ok "config: other picture, live" '[ $(differ rest.png k1.png) -gt 500 ]'
+r=$(count restarting); printf '[picture]\nimage=%s\nfade=0\n[monitor screen]\nimage=%s\n' "$T/b.png" "$T/a.png" > "$CONF"; sleep 1; shot k2
+ok "config: picture per monitor" '[ $(differ rest.png k2.png) -le 1 ] && [ $(count restarting) = $r ]'
+echo garbage > "$CONF"; sleep .6; rm "$CONF"; sleep 1; ok "config: garbage and removal" alive
+f=$(ls /proc/$P/fd | wc -l); for _ in 1 2 3 4 5; do kill -HUP $P; sleep 1; done; ok "restarts do not leak files" '[ $(ls /proc/$P/fd | wc -l) -le $f ]'
+kill -9 $WM; sleep .5; bg mutter --x11 >/dev/null 2>&1; sleep 4; shot m0; stir; shot m1; ok "window manager crash: still flows" 'alive && [ $(differ m0.png m1.png) -gt 100 ]'
+finish
