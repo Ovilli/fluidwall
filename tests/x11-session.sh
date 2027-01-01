@@ -59,6 +59,14 @@ for how in maximize fullscreen; do
     bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py $how >/dev/null 2>&1; W=$LAST; sleep 3.5
     a=$(ticks); sleep 24; ok "$how: nothing is drawn behind it" '[ $(($(ticks)-a)) -le 3 ]'; kill $W; sleep 1
 done
+# Two tiles with gaps, as tiling extensions leave them; the mouse crosses the middle one.
+rm "$CONF"; sleep 1
+for side in 0 1; do bg env GDK_BACKEND=x11 GSK_RENDERER=cairo /usr/bin/python3 cover.py present bare >/dev/null 2>&1; eval "W$side=$LAST"; done; sleep 3
+i=0; for w in $(xdotool search --name "^cover$"); do xdotool windowsize "$w" 628 704 windowmove "$w" $((8+i*636)) 8; i=$((i+1)); done
+sleep 1; until_true 400 resting; shot g0; for y in $(seq 100 15 600); do xdotool mousemove 640 "$y"; sleep .015; done; shot g1
+ok "tiles: the mouse in the gap stirs nothing" '[ $(differ g0.png g1.png) = 0 ]'
+kill $W1; sleep 1; stir; shot g2; ok "one tile gone: stirs again" '[ $(differ g0.png g2.png) -gt 50 ]'; kill $W0
+xdotool mousemove 1279 719; printf '[fluid]\ndrift=1\nheal=1\n' > "$CONF"; sleep 1
 ok "window gone: drifts again" 'until_true 250 "shot d1; [ \$(differ d0.png d1.png) -gt 10 ]"'
 # Slideshow: skips what is no picture, falls back if there is none.
 mkdir show; cp b.png show/x.png; cp bad.jpg show/a.jpg; n=$(count .)

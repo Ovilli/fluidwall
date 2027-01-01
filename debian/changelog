@@ -9,7 +9,7 @@ fluidwall (2.1.0-1) unstable; urgency=medium
   * Windows push the paint along while they are dragged (X11 and GNOME).
   * Touchscreens with several fingers on Wayland, idle drift, slideshow, and
     paint mixes to keep and share.
-  * Draw nothing on monitors that a window covers; less detail while the
+  * Draw nothing on monitors that windows cover, tiled ones included; less detail while the
     graphics card is too busy.
   * Reset the paint, or all settings with an undo.
   * fluidwall --doctor finds out what is wrong.

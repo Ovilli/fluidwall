@@ -15,6 +15,7 @@ typedef struct {
     float px, py;
     float window_stroke[6];   // how far a dragged window came since the last frame
     int window_moved;
+    int covered;              // when last looked
 } FwOutput;
 
 typedef struct {
@@ -34,7 +35,7 @@ typedef struct {
     void (*current)(FwOutput *o);
     void (*present)(FwOutput *o);
     int (*ready)(FwOutput *o);          // may another frame be drawn now?
-    int (*covered)(FwOutput *o);        // is it certainly invisible?
+    int (*covered)(FwOutput *o);        // do windows hide it, but for narrow gaps?
     void (*listen)(int on);             // receive mouse events at all?
     void (*pointer)(FwPointer *p);
 } FwBackend;

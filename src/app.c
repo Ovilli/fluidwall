@@ -366,6 +366,17 @@ static gboolean tick(gpointer u) {
         FwOutput *o = fw_outputs[i];
         float strokes[FW_MAX_STROKES][6];
         int count = 0, ready = backend->ready(o);
+        if (look) o->covered = ready && backend->covered(o);
+        if (o->covered) {   // be done at once, and let the mouse cross gaps and panels without a trace
+            if (drift.o == o) drift.o = NULL;
+            o->has_prev = o->window_moved = 0;
+            if (fw_sim_moving(o->sim)) {
+                backend->current(o);
+                fw_sim_reset(o->sim);
+                paint(o);
+            }
+            continue;
+        }
         if (p.over == o) {
             if (ready && o->has_prev && (p.x != o->px || p.y != o->py))
                 memcpy(strokes[count++], (float[6]){ o->px, o->py, p.x, p.y }, sizeof strokes[0]);
@@ -387,12 +398,6 @@ static gboolean tick(gpointer u) {
         if (!count && !fw_sim_moving(o->sim) && !o->window_moved) continue;
         if (!ready) { waiting = 1; continue; }   // invisible or busy; it will wake us
         backend->current(o);
-        if (look && p.over != o && backend->covered(o)) {   // nobody sees it: be done at once
-            if (drift.o == o) drift.o = NULL;
-            fw_sim_reset(o->sim);
-            paint(o);
-            continue;
-        }
         timer_begin();
         fw_sim_step(o->sim, o->look, strokes, count, dt);
         fw_sim_draw(o->sim, o->look, 0);

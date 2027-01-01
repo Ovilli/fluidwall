@@ -18,8 +18,8 @@ ripples when you click, and slowly becomes the picture again.
 * **Depth.** Near things stand still while the background flows past them.
 * **Reacts to more than the mouse:** clicks, dragged windows, fingers and, if you like,
   the beat of your music. It can also drift by itself.
-* **Easy on the computer.** It draws nothing while nothing moves or while a window
-  covers the monitor, uses less detail if the graphics card is too busy, and sleeps
+* **Easy on the computer.** It draws nothing while nothing moves or while windows
+  cover the monitor (gaps between tiles do not count), uses less detail if the graphics card is too busy, and sleeps
   while the screen is locked.
 * **Follows your desktop.** Change the wallpaper as usual, or use a slideshow or a
   picture per monitor. Your own wallpaper setting is never touched.

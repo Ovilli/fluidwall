@@ -552,7 +552,7 @@ class Window(Adw.PreferencesWindow):
                           lambda on: self.config.set("fluid", "windows", "true" if on else "false")))
         g = self.group(page, "Idle", "Stirs the paint gently every now and then when nobody touches it. Not on battery.")
         g.add(self.slider("fluid", "drift", "Drift", "0 is off", 0, 1, .05))
-        g = self.group(page, "Power", "Nothing is drawn at all while the paint is at rest, or on a monitor that a window covers.")
+        g = self.group(page, "Power", "Nothing is drawn at all while the paint is at rest, or on a monitor that windows cover.")
         g.add(self.toggle("Adapt to the graphics card", "Less detail while it is too busy",
                           self.values.get("adaptive") == "1",
                           lambda on: self.config.set("power", "adaptive", "true" if on else "false")))
